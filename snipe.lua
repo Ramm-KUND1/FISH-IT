@@ -13,7 +13,6 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 local CoreGui = game:GetService("CoreGui")
 local UserInputService = game:GetService("UserInputService")
-local VirtualUser = game:GetService("VirtualUser")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
@@ -82,7 +81,7 @@ local function formatShortNumber(n)
 end
 
 -- ======================================================
---  CREATURE DATABASE (INCOME / RATE, STAGE & RARITY LOCK)
+--  CREATURE DATABASE & GUNSHOP DATABASE
 -- ======================================================
 local TIER_RANK = {
     ["common"] = 1,
@@ -102,6 +101,8 @@ local CreatureDB = {}
 local CreatureEntries = {}
 local AvailableTiers = {}
 local ScopeReachMod = nil
+local GunShopMod = nil
+local GunCatalog = {}
 
 pcall(function()
     local shared = ReplicatedStorage:FindFirstChild("Shared")
@@ -112,7 +113,56 @@ pcall(function()
             ScopeReachMod = mod
         end
     end
+
+    local gs = shared and shared:FindFirstChild("GunShop")
+    if gs and gs:IsA("ModuleScript") then
+        local ok, mod = pcall(require, gs)
+        if ok and type(mod) == "table" then
+            GunShopMod = mod
+        end
+    end
 end)
+
+local function buildGunCatalog()
+    GunCatalog = {}
+    if GunShopMod and type(GunShopMod.ById) == "table" then
+        for id, item in pairs(GunShopMod.ById) do
+            if type(item) == "table" then
+                local numId = tonumber(item.Id or id)
+                if numId then
+                    table.insert(GunCatalog, {
+                        id = numId,
+                        name = tostring(item.Name or ("Gun_" .. numId)),
+                        order = tonumber(item.Order or numId) or numId,
+                        price = tonumber(item.Price or 0) or 0,
+                    })
+                end
+            end
+        end
+    end
+
+    if #GunCatalog == 0 then
+        local fallbackNames = {
+            "Sidekick", "Bandit Six", "Thumper", "Prairie Lever",
+            "Talon", "Bushwhacker", "Ridgeback", "Longhorn",
+            "Riptide", "Glacier", "Stormcaller",
+            "Venomfang", "Hexblade", "Overdrive",
+            "Magma Core", "Sunspear", "Phoenix",
+            "Dragonbone", "Void Reaper", "Celestial Eclipse",
+            "Abductor"
+        }
+        for idx, gName in ipairs(fallbackNames) do
+            table.insert(GunCatalog, { id = idx, name = gName, order = idx, price = 0 })
+        end
+    else
+        table.sort(GunCatalog, function(a, b)
+            if a.order ~= b.order then return a.order < b.order end
+            return a.id < b.id
+        end)
+    end
+end
+
+buildGunCatalog()
 
 local function extractCreatureIncome(entry, idxNum, rank)
     local candidateKeys = {
@@ -271,7 +321,7 @@ local function getUnlockedTiersMap()
 end
 
 -- ======================================================
---  REMOTES & BACKGROUND STATES (HARDCODED ACTIVE)
+--  REMOTES & BACKGROUND STATES
 -- ======================================================
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local HerdShootRE = Remotes:FindFirstChild("HerdShoot")
@@ -279,6 +329,8 @@ local ShotFxRE = Remotes:FindFirstChild("ShotFx")
 local ScopeUseRE = Remotes:FindFirstChild("ScopeUse")
 local AfkBoostRE = Remotes:FindFirstChild("AfkBoost")
 local AfkLeaveRE = Remotes:FindFirstChild("AfkLeave")
+local AfkUpgradeRE = Remotes:FindFirstChild("AfkUpgrade")
+local FarmUpgradeRE = Remotes:FindFirstChild("FarmUpgrade")
 local GunShopBuyRE = Remotes:FindFirstChild("GunShopBuy")
 local GunShopEquipRE = Remotes:FindFirstChild("GunShopEquip")
 local FreeChestRE = Remotes:FindFirstChild("FreeChestClaim")
@@ -288,12 +340,16 @@ local selectedTiers = {}
 local selectedSpecies = {}
 local shootRunning = false
 local autoShotBestEnabled = true
+
+-- State + Session Token untuk Auto Power (anti nyangkut / anti double-click)
 local autoPowerRunning = false
+local autoPowerSessionId = 0
+local lastPowerToggleClock = 0
+
 local autoBuyGunEnabled = false
 local autoEquipGunEnabled = false
 local autoUpgradeTikiEnabled = false
 
--- Berjalan permanen di latar belakang sesuai permintaan
 local smoothAimEnabled = true
 local notifyEnabled = true
 
@@ -302,16 +358,6 @@ local totalShots = 0
 local totalKills = 0
 local trackedAliveMap = {}
 local shotTargetIds = {}
-
-local GUN_ORDER = {
-    "Sidekick", "Bandit Six", "Thumper", "Prairie Lever",
-    "Talon", "Bushwhacker", "Ridgeback", "Longhorn",
-    "Riptide", "Glacier", "Stormcaller",
-    "Venomfang", "Hexblade", "Overdrive",
-    "Magma Core", "Sunspear", "Phoenix",
-    "Dragonbone", "Void Reaper", "Celestial Eclipse",
-    "Abductor"
-}
 
 local function getTargetAimPosition(model)
     if not model or not model.Parent then return nil end
@@ -415,7 +461,8 @@ local function getStationZoneCenter(station)
     return nil
 end
 
-local function teleportToPowerStation(forceTp)
+local function teleportToPowerStation(forceTp, sessionId)
+    if not autoPowerRunning or sessionId ~= autoPowerSessionId then return false end
     local char = lp.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp then return false end
@@ -427,7 +474,8 @@ local function teleportToPowerStation(forceTp)
     local dist = (hrp.Position - targetPos).Magnitude
     if forceTp or dist > 6 then
         hrp.CFrame = CFrame.new(targetPos)
-        task.wait(0.1)
+        task.wait(0.08)
+        if not autoPowerRunning or sessionId ~= autoPowerSessionId then return false end
     end
 
     local afkGui = pgui:FindFirstChild("AfkStation")
@@ -460,7 +508,8 @@ local function isX2Active()
     return active
 end
 
-local function triggerPowerX2Click()
+local function triggerPowerX2Click(sessionId)
+    if not autoPowerRunning or sessionId ~= autoPowerSessionId then return end
     if AfkBoostRE and AfkBoostRE:IsA("RemoteEvent") then
         pcall(function() AfkBoostRE:FireServer() end)
     end
@@ -473,14 +522,6 @@ local function triggerPowerX2Click()
                 end
             end
         end
-    end)
-    pcall(function()
-        local cam = Workspace.CurrentCamera
-        local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
-        local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
-        VirtualUser:CaptureController()
-        VirtualUser:Button1Down(center)
-        VirtualUser:Button1Up(center)
     end)
 end
 
@@ -497,105 +538,93 @@ local function leavePowerStation()
 end
 
 -- ======================================================
---  SEPARATED GUN AUTOMATION: AUTO BUY & AUTO EQUIP
+--  AUTO BUY & AUTO EQUIP BEST GUN (PAKAI NUMERIC GUN ID)
 -- ======================================================
-local function runAutoBuyBestGun()
+local function getGunCaptionState(gunName)
+    local state = ""
     pcall(function()
         local gs = pgui:FindFirstChild("GunShop")
         local body = gs and gs:FindFirstChild("Body")
         local container = body and body:FindFirstChild("Container")
         local content = container and container:FindFirstChild("Content")
         local gunsFolder = content and content:FindFirstChild("Guns")
-        if not gunsFolder then return end
+        local card = gunsFolder and gunsFolder:FindFirstChild(gunName)
+        local buyBtn = card and card:FindFirstChild("Buy")
+        local face = buyBtn and buyBtn:FindFirstChild("Face")
+        local caption = face and face:FindFirstChild("Caption")
+        if caption and caption:IsA("TextLabel") then
+            state = caption.Text:upper()
+        end
+    end)
+    return state
+end
 
-        for i = #GUN_ORDER, 1, -1 do
-            local gunName = GUN_ORDER[i]
-            local card = gunsFolder:FindFirstChild(gunName)
-            local buyBtn = card and card:FindFirstChild("Buy")
-            local face = buyBtn and buyBtn:FindFirstChild("Face")
-            local caption = face and face:FindFirstChild("Caption")
-            if caption and caption:IsA("TextLabel") then
-                local txt = caption.Text:upper()
-                if txt == "EQUIPPED" or txt == "EQUIP" then
-                    -- Sudah memiliki gun tier ini, hentikan pembelian gun di bawahnya
-                    return
-                elseif txt:sub(1, 1) == "$" then
-                    if GunShopBuyRE then pcall(function() GunShopBuyRE:FireServer(gunName) end) end
-                    fireGuiButton(buyBtn)
-                end
+local function runAutoBuyBestGun()
+    pcall(function()
+        if not GunShopBuyRE then return end
+        for i = #GunCatalog, 1, -1 do
+            local gun = GunCatalog[i]
+            local cap = getGunCaptionState(gun.name)
+            local owned = (cap == "EQUIP" or cap == "EQUIPPED")
+                or (lp.Backpack:FindFirstChild(gun.name) ~= nil)
+                or (lp.Character and lp.Character:FindFirstChild(gun.name) ~= nil)
+
+            if owned then
+                return
             end
+
+            pcall(function() GunShopBuyRE:FireServer(gun.id) end)
         end
     end)
 end
 
 local function runAutoEquipBestGun()
     pcall(function()
-        local gs = pgui:FindFirstChild("GunShop")
-        local body = gs and gs:FindFirstChild("Body")
-        local container = body and body:FindFirstChild("Container")
-        local content = container and container:FindFirstChild("Content")
-        local gunsFolder = content and content:FindFirstChild("Guns")
-        if not gunsFolder then return end
+        for i = #GunCatalog, 1, -1 do
+            local gun = GunCatalog[i]
+            local cap = getGunCaptionState(gun.name)
 
-        for i = #GUN_ORDER, 1, -1 do
-            local gunName = GUN_ORDER[i]
-            local card = gunsFolder:FindFirstChild(gunName)
-            local buyBtn = card and card:FindFirstChild("Buy")
-            local face = buyBtn and buyBtn:FindFirstChild("Face")
-            local caption = face and face:FindFirstChild("Caption")
-            if caption and caption:IsA("TextLabel") then
-                local txt = caption.Text:upper()
-                if txt == "EQUIPPED" then
-                    return
-                elseif txt == "EQUIP" then
-                    if GunShopEquipRE then pcall(function() GunShopEquipRE:FireServer(gunName) end) end
-                    fireGuiButton(buyBtn)
-                    return
+            if cap == "EQUIPPED" or (lp.Character and lp.Character:FindFirstChild(gun.name)) then
+                return
+            end
+
+            local bpTool = lp.Backpack:FindFirstChild(gun.name)
+            if bpTool and bpTool:IsA("Tool") and lp.Character then
+                local hum = lp.Character:FindFirstChildOfClass("Humanoid")
+                if hum then
+                    pcall(function() hum:EquipTool(bpTool) end)
                 end
+                if GunShopEquipRE then
+                    pcall(function() GunShopEquipRE:FireServer(gun.id) end)
+                end
+                return
+            end
+
+            if cap == "EQUIP" and GunShopEquipRE then
+                pcall(function() GunShopEquipRE:FireServer(gun.id) end)
+                return
             end
         end
     end)
 end
 
 -- ======================================================
---  AUTO UPGRADE TIKI (REMOTE + UI BUTTON SCANNER)
+--  AUTO UPGRADE TIKI / DUMMY STATION
 -- ======================================================
 local function runAutoUpgradeTiki()
     pcall(function()
-        -- 1. Cek semua RemoteEvent/RemoteFunction terkait Tiki di Remotes
-        for _, rem in ipairs(Remotes:GetDescendants()) do
-            local rn = rem.Name:lower()
-            if rn:find("tiki") and not rn:find("close") and not rn:find("leave") and not rn:find("open") then
-                if rem:IsA("RemoteEvent") then
-                    pcall(function() rem:FireServer() end)
-                    pcall(function() rem:FireServer(1) end)
-                    pcall(function() rem:FireServer("Upgrade") end)
-                elseif rem:IsA("RemoteFunction") then
-                    task.spawn(function()
-                        pcall(function() rem:InvokeServer() end)
-                    end)
-                end
-            end
+        if AfkUpgradeRE and AfkUpgradeRE:IsA("RemoteEvent") then
+            pcall(function() AfkUpgradeRE:FireServer() end)
+        end
+        if FarmUpgradeRE and FarmUpgradeRE:IsA("RemoteEvent") then
+            pcall(function() FarmUpgradeRE:FireServer() end)
         end
 
-        -- 2. Klik tombol Upgrade di dalam UI Tiki (PlayerGui) jika tersedia
-        for _, guiObj in ipairs(pgui:GetChildren()) do
-            if guiObj:IsA("ScreenGui") and guiObj.Name:lower():find("tiki") then
-                for _, btn in ipairs(guiObj:GetDescendants()) do
-                    if btn:IsA("GuiButton") and btn.Visible then
-                        local bn = btn.Name:lower()
-                        local bt = ""
-                        for _, lbl in ipairs(btn:GetDescendants()) do
-                            if lbl:IsA("TextLabel") then
-                                bt = bt .. " " .. lbl.Text:lower()
-                            end
-                        end
-                        if (bn:find("upgrade") or bn:find("buy") or bt:find("upgrade") or bt:find("%$"))
-                            and not bn:find("close") and not bn:find("exit") and not bt:find("max") then
-                            fireGuiButton(btn)
-                        end
-                    end
-                end
+        local upPopup = pgui:FindFirstChild("UpgradePopup")
+        if upPopup and upPopup:IsA("ScreenGui") and upPopup.Enabled then
+            local buyBtn = upPopup:FindFirstChild("Buy", true)
+            if buyBtn and buyBtn:IsA("GuiButton") then
+                fireGuiButton(buyBtn)
             end
         end
     end)
@@ -668,7 +697,7 @@ local function getEquippedTool()
 end
 
 -- ======================================================
---  UI DESIGN (CLEAN & COMPACT)
+--  UI DESIGN
 -- ======================================================
 local C = {
     BG_WINDOW = Color3.fromRGB(16, 20, 28),
@@ -710,7 +739,7 @@ gui.Enabled = true
 putGui(gui)
 
 -- ======================================================
---  TOAST NOTIFICATION HOST (AKTIF DI LATAR BELAKANG)
+--  TOAST NOTIFICATION HOST
 -- ======================================================
 local toastHost = Instance.new("Frame")
 toastHost.Name = "ToastHost"
@@ -847,7 +876,7 @@ end)
 clampToScreen(icon, ICON_W, ICON_H)
 
 -- ======================================================
---  MAIN WINDOW (SEAMLESS HEADER + SIDEBAR CARDS)
+--  MAIN WINDOW
 -- ======================================================
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainFrame"
@@ -1042,6 +1071,7 @@ local function createActionCardButton(parent, order, text, bgColor, textColor)
     b.TextColor3 = textColor or C.TEXT
     b.Font = Enum.Font.GothamBold
     b.TextSize = 10
+    b.AutoButtonColor = true
     b.ZIndex = 104
     b.Parent = parent
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
@@ -1052,7 +1082,7 @@ local function createActionCardButton(parent, order, text, bgColor, textColor)
 end
 
 -- ======================================================
---  ISI TAB 1: MAIN (BERSIH - SETTING JALAN DI LATAR BELAKANG)
+--  ISI TAB 1: MAIN
 -- ======================================================
 local startShootBtn = createActionCardButton(pageMain, 1, "Start Auto Shoot", C.PRIMARY_BLUE, Color3.fromRGB(255, 255, 255))
 local bestIncomeBtn = createActionCardButton(pageMain, 2, "Auto Shot Best (Top Income): ON", C.BG_CARD, C.GOLD)
@@ -1617,24 +1647,51 @@ renderAnimalList = function()
 end
 
 -- ======================================================
---  AUTOMATION LOOPS (BACKGROUND SETTINGS: 0.3s SHOT / 0.1s BOOST)
+--  AUTOMATION LOOPS (SESSION TOKEN ANTI-STUCK)
 -- ======================================================
-local function runAutoPowerLoop()
+local function syncAutoPowerUiState()
+    if autoPowerRunning then
+        autoPowerBtn.Text = "Auto Power: ON"
+        autoPowerBtn.BackgroundColor3 = Color3.fromRGB(22, 101, 52)
+        autoPowerBtn.TextColor3 = Color3.fromRGB(187, 247, 208)
+    else
+        autoPowerBtn.Text = "Auto Power: OFF"
+        autoPowerBtn.BackgroundColor3 = C.BG_CARD
+        autoPowerBtn.TextColor3 = C.GOLD
+    end
+end
+
+local function stopAutoPowerNow()
+    autoPowerRunning = false
+    autoPowerSessionId += 1
+    syncAutoPowerUiState()
+    leavePowerStation()
+    renderRarityChips()
+    renderAnimalList()
+    if not shootRunning then
+        updateHeaderStatus("Auto Power OFF", C.MUTED)
+    end
+end
+
+local function runAutoPowerLoop(sessionId)
     task.spawn(function()
-        teleportToPowerStation(true)
-        while autoPowerRunning do
-            teleportToPowerStation(false)
-            triggerPowerX2Click()
-            if not shootRunning then
+        if not autoPowerRunning or sessionId ~= autoPowerSessionId then return end
+        teleportToPowerStation(true, sessionId)
+
+        while autoPowerRunning and sessionId == autoPowerSessionId do
+            teleportToPowerStation(false, sessionId)
+            if not autoPowerRunning or sessionId ~= autoPowerSessionId then break end
+
+            triggerPowerX2Click(sessionId)
+            if not shootRunning and autoPowerRunning and sessionId == autoPowerSessionId then
                 local x2State = isX2Active() and "x2 AKTIF" or "Mengisi x2..."
                 updateHeaderStatus("Auto Power (" .. x2State .. ")", C.GOLD)
             end
-            task.wait(CONFIG.BOOST_CLICK_DELAY) -- Tetap 0.1s di latar belakang
+            task.wait(CONFIG.BOOST_CLICK_DELAY)
         end
     end)
 end
 
--- Background Loop: Auto Buy & Auto Equip (Terpisah)
 task.spawn(function()
     while gui and gui.Parent do
         if autoBuyGunEnabled then
@@ -1647,7 +1704,6 @@ task.spawn(function()
     end
 end)
 
--- Background Loop: Auto Upgrade Tiki
 task.spawn(function()
     while gui and gui.Parent do
         if autoUpgradeTikiEnabled then
@@ -1721,7 +1777,7 @@ local function runAutoShootLoop()
                         scanLiveHerdView()
                     end
                 end
-                task.wait(CONFIG.SHOT_DELAY) -- Tetap 0.3s di latar belakang
+                task.wait(CONFIG.SHOT_DELAY)
             else
                 currentLockedTarget = nil
                 if hasLockedOnly then
@@ -1775,19 +1831,20 @@ rarityDropBtn.MouseButton1Click:Connect(function()
 end)
 
 autoPowerBtn.MouseButton1Click:Connect(function()
-    autoPowerRunning = not autoPowerRunning
+    local now = os.clock()
+    if (now - lastPowerToggleClock) < 0.25 then
+        return
+    end
+    lastPowerToggleClock = now
+
     if autoPowerRunning then
-        autoPowerBtn.Text = "Auto Power: ON"
-        autoPowerBtn.TextColor3 = C.SUCCESS
-        updateHeaderStatus("Auto Power ON", C.GOLD)
-        runAutoPowerLoop()
+        stopAutoPowerNow()
     else
-        autoPowerBtn.Text = "Auto Power: OFF"
-        autoPowerBtn.TextColor3 = C.GOLD
-        leavePowerStation()
-        renderRarityChips()
-        renderAnimalList()
-        updateHeaderStatus("Auto Power OFF", C.MUTED)
+        autoPowerRunning = true
+        autoPowerSessionId += 1
+        syncAutoPowerUiState()
+        updateHeaderStatus("Auto Power ON", C.GOLD)
+        runAutoPowerLoop(autoPowerSessionId)
     end
 end)
 
@@ -1845,6 +1902,7 @@ for _, tbl in ipairs({ gEnv, _G }) do
         tbl.ShootForPetsShutdown = function()
             shootRunning = false
             autoPowerRunning = false
+            autoPowerSessionId += 1
             autoBuyGunEnabled = false
             autoEquipGunEnabled = false
             autoUpgradeTikiEnabled = false
