@@ -7,6 +7,8 @@ local CONFIG = {
     SELL_CHECK_INTERVAL = 1.8,
     SEND_SHOT_FX = false,
     ICON_ASSET_ID = 82229065321568,
+    NEXT_SPAWN_FALLBACK_SEC = 60,
+    AUTO_RESCHEDULE_NEXT = false,
 }
 
 local Players = game:GetService("Players")
@@ -117,6 +119,16 @@ local function formatShortNumber(n)
     if n >= 1e3 then return string.format("%.1fK", n / 1e3) end
     if n > 0 then return tostring(math.floor(n)) end
     return ""
+end
+
+local function formatCountdownSec(sec)
+    local s = math.max(0, tonumber(sec) or 0)
+    if s >= 60 then
+        local mins = math.floor(s / 60)
+        local rem = s - (mins * 60)
+        return string.format("%02d:%04.1f", mins, rem)
+    end
+    return string.format("%.1fs", s)
 end
 
 local function safeRequire(mod)
@@ -1815,11 +1827,21 @@ local sellRarityDropBtn = createActionCardButton(pageAuto, 6, "  ▼ Sell Rarity
 sellRarityDropBtn.TextXAlignment = Enum.TextXAlignment.Left
 local sellRarityPanel = makeChipPanel(pageAuto, 7)
 
--- TAB 3: LIVE STATUS (FILTER > SECRET, UPDATE HEWAN & WAKTU + TEKS REFRESH + UKURAN PAS)
+-- TAB 3: LIVE STATUS (NEXT SPAWN COUNTDOWN + AUTO UPDATE SAAT SELESAI + LAST SPAWN + REFRESH)
 local spawnConn, announceConn
 local aboveSecretList = {} -- tiap item: { key, label, rank }
-local nextByTier = {}    -- [tierKey] = { animal = "-", t0 = nil, announceAt = 0, liveSeen = false }
-local lastByTier = {}    -- [tierKey] = { animal = "-", arrivalClock = 0 }
+local nextByTier = {}    -- [tierKey] = { animal, endClock, durationSec, active, rawName }
+local lastByTier = {}    -- [tierKey] = { animal, arrivalClock, rawName }
+
+local function pickSampleAnimalForTier(tierKey)
+    for _, info in ipairs(CreatureEntries) do
+        if info.tier and info.tier:lower() == tierKey then
+            return info.shown or info.name, info.name
+        end
+    end
+    local cap = tierKey:sub(1, 1):upper() .. tierKey:sub(2)
+    return cap .. " Creature", cap
+end
 
 local function rebuildAboveSecretList()
     local seen = {}
@@ -1857,18 +1879,33 @@ local function rebuildAboveSecretList()
 
     for _, item in ipairs(aboveSecretList) do
         if not nextByTier[item.key] then
-            nextByTier[item.key] = { animal = "-", t0 = nil, announceAt = 0, liveSeen = false }
+            local sampleShown, sampleRaw = pickSampleAnimalForTier(item.key)
+            nextByTier[item.key] = {
+                animal = sampleShown,
+                rawName = sampleRaw,
+                endClock = os.clock() + CONFIG.NEXT_SPAWN_FALLBACK_SEC,
+                durationSec = CONFIG.NEXT_SPAWN_FALLBACK_SEC,
+                active = true,
+            }
         end
         if not lastByTier[item.key] then
-            lastByTier[item.key] = { animal = "-", arrivalClock = 0 }
+            lastByTier[item.key] = { animal = "-", rawName = "", arrivalClock = 0 }
         end
     end
 end
 
 local function resetAboveSecretSlots()
+    local now = os.clock()
     for _, item in ipairs(aboveSecretList) do
-        nextByTier[item.key] = { animal = "-", t0 = nil, announceAt = 0, liveSeen = false }
-        lastByTier[item.key] = { animal = "-", arrivalClock = 0 }
+        local sampleShown, sampleRaw = pickSampleAnimalForTier(item.key)
+        nextByTier[item.key] = {
+            animal = sampleShown,
+            rawName = sampleRaw,
+            endClock = now + CONFIG.NEXT_SPAWN_FALLBACK_SEC,
+            durationSec = CONFIG.NEXT_SPAWN_FALLBACK_SEC,
+            active = true,
+        }
+        lastByTier[item.key] = { animal = "-", rawName = "", arrivalClock = 0 }
     end
 end
 
@@ -2047,8 +2084,42 @@ do
         lastCard.Size = UDim2.new(1, 0, 0, cardH)
     end
 
+    local function completeNextSpawnToLast(tKey, now)
+        local nState = nextByTier[tKey]
+        if not nState or not nState.active then return end
+
+        local completedAnimal = tostring(nState.animal or "-")
+        local completedRaw = tostring(nState.rawName or "")
+        if completedAnimal ~= "-" and completedAnimal ~= "" then
+            lastByTier[tKey] = {
+                animal = completedAnimal,
+                rawName = completedRaw,
+                arrivalClock = now,
+            }
+        end
+
+        if CONFIG.AUTO_RESCHEDULE_NEXT then
+            local nextShown, nextRaw = pickSampleAnimalForTier(tKey)
+            local dur = tonumber(nState.durationSec) or CONFIG.NEXT_SPAWN_FALLBACK_SEC
+            nextByTier[tKey] = {
+                animal = nextShown,
+                rawName = nextRaw,
+                endClock = now + dur,
+                durationSec = dur,
+                active = true,
+            }
+        else
+            nextByTier[tKey] = {
+                animal = "-",
+                rawName = "",
+                endClock = 0,
+                durationSec = CONFIG.NEXT_SPAWN_FALLBACK_SEC,
+                active = false,
+            }
+        end
+    end
+
     local function updateLiveStatusRows()
-        local serverClock = ReplicatedStorage and tonumber(ReplicatedStorage:GetAttribute("ServerClock"))
         local now = os.clock()
 
         for _, item in ipairs(aboveSecretList) do
@@ -2059,46 +2130,35 @@ do
             local lRow = lastSlotRows[tKey]
 
             if nState and nRow then
-                local timeText = "-"
-                if nState.animal ~= "-" then
-                    if nState.t0 and serverClock then
-                        local rem = nState.t0 - serverClock
-                        if rem > 0.05 then
-                            timeText = string.format("in %.1fs", rem)
-                        else
-                            nState.animal = "-"
-                            nState.t0 = nil
-                            nState.announceAt = 0
-                            nState.liveSeen = false
-                            timeText = "-"
-                        end
-                    elseif nState.announceAt > 0 then
-                        local age = now - nState.announceAt
-                        if age <= 15 then
-                            timeText = string.format("%.0fs", age)
-                        else
-                            nState.animal = "-"
-                            nState.announceAt = 0
-                            nState.liveSeen = false
-                            timeText = "-"
-                        end
-                    elseif nState.liveSeen then
-                        timeText = "Live"
+                if nState.active and nState.endClock > 0 then
+                    local rem = nState.endClock - now
+                    if rem <= 0 then
+                        completeNextSpawnToLast(tKey, now)
+                        nState = nextByTier[tKey]
+                        lState = lastByTier[tKey]
                     end
                 end
 
-                nRow.hewan.Text = "Hewan : " .. tostring(nState.animal)
+                local timeText = "-"
+                if nState.active and nState.endClock > now then
+                    timeText = formatCountdownSec(nState.endClock - now)
+                end
+
+                nRow.hewan.Text = "Hewan : " .. tostring(nState.animal or "-")
                 nRow.waktu.Text = "Waktu  : " .. timeText
+                nRow.waktu.TextColor3 = (nState.active and nState.endClock > now) and C.ACCENT_CYAN or C.MUTED
             end
 
             if lState and lRow then
                 local lastTimeText = "-"
                 if lState.animal ~= "-" and lState.arrivalClock > 0 then
-                    lastTimeText = string.format("%.1fs lalu", math.max(0, now - lState.arrivalClock))
+                    local elapsed = math.max(0, now - lState.arrivalClock)
+                    lastTimeText = (elapsed < 0.2) and "Baru saja" or (formatCountdownSec(elapsed) .. " lalu")
                 end
 
-                lRow.hewan.Text = "Hewan : " .. tostring(lState.animal)
+                lRow.hewan.Text = "Hewan : " .. tostring(lState.animal or "-")
                 lRow.waktu.Text = "Waktu  : " .. lastTimeText
+                lRow.waktu.TextColor3 = (lState.animal ~= "-") and C.SUCCESS or C.MUTED
             end
         end
     end
@@ -2119,8 +2179,14 @@ do
                     if a.rank ~= b.rank then return a.rank < b.rank end
                     return a.label < b.label
                 end)
-                nextByTier[low] = { animal = "-", t0 = nil, announceAt = 0, liveSeen = false }
-                lastByTier[low] = { animal = "-", arrivalClock = 0 }
+                nextByTier[low] = {
+                    animal = "-",
+                    rawName = "",
+                    endClock = 0,
+                    durationSec = CONFIG.NEXT_SPAWN_FALLBACK_SEC,
+                    active = false,
+                }
+                lastByTier[low] = { animal = "-", rawName = "", arrivalClock = 0 }
             end
             rebuildSlotCards()
         end
@@ -2133,22 +2199,29 @@ do
     refreshBtn.MouseButton1Click:Connect(function()
         resetAboveSecretSlots()
         updateLiveStatusRows()
-        pushShotToast("Live Status", "Data (> Secret) di-refresh", C.ACCENT_CYAN)
+        pushShotToast("Live Status", "Next spawn & countdown di-refresh", C.ACCENT_CYAN)
     end)
 
     if RE.SpawnAnnounce and RE.SpawnAnnounce:IsA("RemoteEvent") then
-        announceConn = RE.SpawnAnnounce.OnClientEvent:Connect(function(announcedValue)
+        announceConn = RE.SpawnAnnounce.OnClientEvent:Connect(function(announcedValue, etaSec)
             local rawA = tostring(announcedValue or "")
             if rawA == "" then return end
             local shownA, tierA, rankA = getCreatureMeta(rawA, nil)
             local tKey = ensureTierTrackedIfAboveSecret(tierA, rankA)
             if not tKey then return end
 
+            local now = os.clock()
+            local dur = tonumber(etaSec)
+            if not dur or dur <= 0 then
+                dur = CONFIG.NEXT_SPAWN_FALLBACK_SEC
+            end
+
             nextByTier[tKey] = {
                 animal = shownA,
-                t0 = nil,
-                announceAt = os.clock(),
-                liveSeen = false,
+                rawName = rawA,
+                endClock = now + dur,
+                durationSec = dur,
+                active = true,
             }
             updateLiveStatusRows()
         end)
@@ -2163,25 +2236,36 @@ do
             local tKey = ensureTierTrackedIfAboveSecret(tierN, rankN)
             if not tKey then return end
 
+            local now = os.clock()
             local t0Num = tonumber(payload.T0)
             local serverClock = ReplicatedStorage and tonumber(ReplicatedStorage:GetAttribute("ServerClock"))
+            local remSec = nil
 
-            if t0Num and serverClock and t0Num > (serverClock + 0.05) then
+            if t0Num and serverClock then
+                remSec = t0Num - serverClock
+            elseif tonumber(payload.Eta) then
+                remSec = tonumber(payload.Eta)
+            elseif tonumber(payload.Countdown) then
+                remSec = tonumber(payload.Countdown)
+            end
+
+            if remSec and remSec > 0.1 then
                 nextByTier[tKey] = {
                     animal = shownN,
-                    t0 = t0Num,
-                    announceAt = os.clock(),
-                    liveSeen = true,
+                    rawName = rawN,
+                    endClock = now + remSec,
+                    durationSec = remSec,
+                    active = true,
                 }
             else
-                local curNext = nextByTier[tKey]
-                if curNext and curNext.animal:lower() == shownN:lower() then
-                    nextByTier[tKey] = { animal = "-", t0 = nil, announceAt = 0, liveSeen = false }
-                end
-                lastByTier[tKey] = {
+                nextByTier[tKey] = {
                     animal = shownN,
-                    arrivalClock = os.clock(),
+                    rawName = rawN,
+                    endClock = now,
+                    durationSec = CONFIG.NEXT_SPAWN_FALLBACK_SEC,
+                    active = true,
                 }
+                completeNextSpawnToLast(tKey, now)
             end
             updateLiveStatusRows()
         end)
@@ -2189,10 +2273,8 @@ do
 
     task.spawn(function()
         while gui and gui.Parent do
-            if pageLiveStatus.Visible then
-                updateLiveStatusRows()
-            end
-            task.wait(0.25)
+            updateLiveStatusRows()
+            task.wait(0.1)
         end
     end)
 end
