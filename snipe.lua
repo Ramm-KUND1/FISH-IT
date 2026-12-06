@@ -148,15 +148,61 @@ end
 
 -- CREATURE, PETS & GUNSHOP DATABASES
 local TIER_RANK = {
-    ["common"] = 1, ["uncommon"] = 2, ["rare"] = 3, ["epic"] = 4, ["legendary"] = 5,
-    ["mythic"] = 6, ["mythical"] = 6, ["divine"] = 7, ["godly"] = 7, ["secret"] = 8, ["mystery"] = 9, ["event"] = 10,
+    ["common"] = 1,
+    ["uncommon"] = 2,
+    ["rare"] = 3,
+    ["epic"] = 4,
+    ["legendary"] = 5,
+    ["mythic"] = 6,
+    ["mythical"] = 6,
+    ["divine"] = 7,
+    ["godly"] = 7,
+    ["secret"] = 8,
+    ["mystery"] = 9,
+    ["cosmic"] = 10,
+    ["eternal"] = 11,
+    ["ethereal"] = 12,
+    ["infinity"] = 13,
+    ["scaled"] = 14,
+    ["event"] = 15,
+}
+
+local KNOWN_NON_ABOVE_SECRET = {
+    ["common"] = true,
+    ["uncommon"] = true,
+    ["rare"] = true,
+    ["epic"] = true,
+    ["legendary"] = true,
+    ["mythic"] = true,
+    ["mythical"] = true,
+    ["divine"] = true,
+    ["godly"] = true,
+    ["secret"] = true,
+    ["unknown"] = true,
 }
 
 local SECRET_RANK = 8
+local nextDynamicAboveRank = 20
+
+local function getTierRank(tierName)
+    if type(tierName) ~= "string" then return 0 end
+    local low = tierName:lower():match("^%s*(.-)%s*$") or ""
+    if low == "" then return 0 end
+    if TIER_RANK[low] then
+        return TIER_RANK[low]
+    end
+    if KNOWN_NON_ABOVE_SECRET[low] then
+        return 0
+    end
+    nextDynamicAboveRank += 1
+    TIER_RANK[low] = nextDynamicAboveRank
+    return nextDynamicAboveRank
+end
+
 local function isAboveSecret(tierName, rankNum)
     local r = tonumber(rankNum) or 0
     if r == 0 and tierName and tostring(tierName) ~= "" then
-        r = TIER_RANK[tostring(tierName):lower()] or 0
+        r = getTierRank(tostring(tierName))
     end
     return r > SECRET_RANK
 end
@@ -250,7 +296,10 @@ local function buildCreatureDatabase()
                     local tierName = tostring(entry.tier or "Common")
                     local stageName = tostring(entry.stage or (detail and detail.stage) or "")
                     local studVal = tonumber(detail and detail.stud)
-                    local rank = TIER_RANK[tierName:lower()] or (idxNum > 0 and math.floor(idxNum / 5) + 1 or 1)
+                    local rank = getTierRank(tierName)
+                    if rank == 0 then
+                        rank = (idxNum > 0 and math.floor(idxNum / 5) + 1 or 1)
+                    end
                     local sortScore = (rank * 1000) + (studVal and (studVal * 100) or 0) + idxNum
 
                     local info = {
@@ -267,8 +316,8 @@ local function buildCreatureDatabase()
                     CreatureDB[rawName:lower()] = info
                     CreatureDB[shownName:lower()] = info
                     table.insert(CreatureEntries, info)
-                    if not seenTier[tierName] then
-                        seenTier[tierName] = true
+                    if not seenTier[tierName:lower()] then
+                        seenTier[tierName:lower()] = true
                         table.insert(AvailableTiers, tierName)
                     end
                 end
@@ -276,16 +325,26 @@ local function buildCreatureDatabase()
         end
     end
 
-    if #AvailableTiers == 0 then
-        AvailableTiers = { "Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythic", "Divine", "Secret", "Mystery" }
-    else
-        table.sort(AvailableTiers, function(a, b)
-            local ra = TIER_RANK[a:lower()] or 50
-            local rb = TIER_RANK[b:lower()] or 50
-            if ra ~= rb then return ra < rb end
-            return a < b
-        end)
+    local defaultTiers = {
+        "Common", "Uncommon", "Rare", "Epic", "Legendary",
+        "Mythic", "Divine", "Secret", "Mystery", "Cosmic",
+        "Eternal", "Ethereal", "Infinity", "Scaled"
+    }
+    for _, tName in ipairs(defaultTiers) do
+        if not seenTier[tName:lower()] then
+            seenTier[tName:lower()] = true
+            table.insert(AvailableTiers, tName)
+        end
     end
+
+    table.sort(AvailableTiers, function(a, b)
+        local ra = getTierRank(a)
+        local rb = getTierRank(b)
+        if ra == 0 then ra = 50 end
+        if rb == 0 then rb = 50 end
+        if ra ~= rb then return ra < rb end
+        return a < b
+    end)
 end
 
 buildCreatureDatabase()
@@ -397,7 +456,6 @@ local sellRarities = {}
 local autoSellRunning = false
 
 local shootRunning = false
-local autoShotBestEnabled = true
 
 local autoPowerRunning = false
 local autoPowerSessionId = 0
@@ -687,7 +745,7 @@ local function resolveItemRarity(itemName, frameInstance)
 
     if PetsMod and type(PetsMod.kind) == "function" then
         local okK, kVal = pcall(function() return PetsMod.kind(cleanName) end)
-        if okK and type(kVal) == "string" and TIER_RANK[kVal:lower()] then
+        if okK and type(kVal) == "string" and getTierRank(kVal) > 0 then
             return kVal:lower()
         end
     end
@@ -836,6 +894,11 @@ local TIER_COLORS = {
     ["divine"] = Color3.fromRGB(125, 211, 252),
     ["secret"] = Color3.fromRGB(244, 114, 182),
     ["mystery"] = Color3.fromRGB(251, 146, 60),
+    ["cosmic"] = Color3.fromRGB(167, 139, 250),
+    ["eternal"] = Color3.fromRGB(52, 211, 153),
+    ["ethereal"] = Color3.fromRGB(103, 232, 249),
+    ["infinity"] = Color3.fromRGB(253, 224, 71),
+    ["scaled"] = Color3.fromRGB(251, 113, 133),
 }
 
 local ICON_W, ICON_H = 48, 48
@@ -1764,12 +1827,12 @@ local function rebuildAboveSecretList()
 
     local function tryAddTier(rawTier)
         if type(rawTier) ~= "string" or rawTier == "" then return end
-        local low = rawTier:lower()
-        if low == "unknown" then return end
-        local rk = TIER_RANK[low] or 0
+        local low = rawTier:lower():match("^%s*(.-)%s*$") or ""
+        if low == "" or low == "unknown" then return end
+        local rk = getTierRank(low)
         if rk > SECRET_RANK and not seen[low] then
             seen[low] = true
-            local pretty = rawTier:sub(1, 1):upper() .. rawTier:sub(2)
+            local pretty = low:sub(1, 1):upper() .. low:sub(2)
             table.insert(aboveSecretList, {
                 key = low,
                 label = pretty,
@@ -1926,7 +1989,6 @@ do
         if slotCount <= 0 then
             return (PAD_V * 2) + HEADER_H + LINE_GAP + LINE_H
         end
-        -- Tiap slot punya 3 baris teks (3 * LINE_H + 2 * LINE_GAP) dan di antara slot ada spacer (SLOT_GAP + LINE_GAP)
         local singleSlotH = (3 * LINE_H) + (2 * LINE_GAP)
         local betweenSlotsH = (slotCount - 1) * (SLOT_GAP + LINE_GAP)
         return (PAD_V * 2) + HEADER_H + LINE_GAP + (slotCount * singleSlotH) + betweenSlotsH
@@ -2043,15 +2105,20 @@ do
 
     local function ensureTierTrackedIfAboveSecret(tierName, rankNum)
         if not isAboveSecret(tierName, rankNum) then return nil end
-        local low = tostring(tierName):lower()
+        local low = tostring(tierName):lower():match("^%s*(.-)%s*$") or ""
+        if low == "" then return nil end
         if not nextByTier[low] then
             rebuildAboveSecretList()
             if not nextByTier[low] then
                 table.insert(aboveSecretList, {
                     key = low,
-                    label = tierName:sub(1, 1):upper() .. tierName:sub(2),
-                    rank = tonumber(rankNum) or (SECRET_RANK + 1),
+                    label = low:sub(1, 1):upper() .. low:sub(2),
+                    rank = tonumber(rankNum) or getTierRank(low),
                 })
+                table.sort(aboveSecretList, function(a, b)
+                    if a.rank ~= b.rank then return a.rank < b.rank end
+                    return a.label < b.label
+                end)
                 nextByTier[low] = { animal = "-", t0 = nil, announceAt = 0, liveSeen = false }
                 lastByTier[low] = { animal = "-", arrivalClock = 0 }
             end
@@ -2481,9 +2548,6 @@ local function scanLiveHerdView()
 
     table.sort(targets, function(a, b)
         if a.unlocked ~= b.unlocked then return a.unlocked == true end
-        if autoShotBestEnabled then
-            if a.income ~= b.income then return a.income > b.income end
-        end
         if a.rank ~= b.rank then return a.rank > b.rank end
         return a.herdId < b.herdId
     end)
@@ -2642,7 +2706,6 @@ renderAnimalList = function()
 
     table.sort(uniqueList, function(a, b)
         if a.unlocked ~= b.unlocked then return a.unlocked == true end
-        if a.income ~= b.income then return a.income > b.income end
         if a.rank ~= b.rank then return a.rank > b.rank end
         return a.name:lower() < b.name:lower()
     end)
