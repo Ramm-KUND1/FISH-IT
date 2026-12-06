@@ -5,7 +5,7 @@ local CONFIG = {
     GUN_CHECK_INTERVAL = 2.0,
     TIKI_CHECK_INTERVAL = 2.5,
     SELL_CHECK_INTERVAL = 1.8,
-    SEND_SHOT_FX = true,
+    SEND_SHOT_FX = false,
     ICON_ASSET_ID = 82229065321568,
 }
 
@@ -146,10 +146,10 @@ local function addStroke(inst, color, thickness)
     return s
 end
 
--- CREATURE, PETS & GUNSHOP DATABASES (SESUAI PROBE)
+-- CREATURE, PETS & GUNSHOP DATABASES
 local TIER_RANK = {
     ["common"] = 1, ["uncommon"] = 2, ["rare"] = 3, ["epic"] = 4, ["legendary"] = 5,
-    ["mythic"] = 6, ["mythical"] = 6, ["godly"] = 7, ["secret"] = 8, ["mystery"] = 9, ["event"] = 10, ["v2"] = 11,
+    ["mythic"] = 6, ["mythical"] = 6, ["godly"] = 7, ["secret"] = 8, ["mystery"] = 9, ["event"] = 10,
 }
 
 local CreatureDB = {}
@@ -228,9 +228,9 @@ local function buildCreatureDatabase()
                     local idxNum = tonumber(idx) or 0
                     local rawName = tostring(entry.name)
                     local detail = getCreatureDetailFromModule(rawName)
-                    local shownName = tostring((detail and detail.shown) or entry.shown or rawName)
-                    local tierName = tostring((detail and detail.tier) or entry.tier or "Common")
-                    local stageName = tostring((detail and detail.stage) or entry.stage or "")
+                    local shownName = tostring(entry.shown or (detail and detail.shown) or rawName)
+                    local tierName = tostring(entry.tier or "Common")
+                    local stageName = tostring(entry.stage or (detail and detail.stage) or "")
                     local studVal = tonumber(detail and detail.stud)
                     local rank = TIER_RANK[tierName:lower()] or (idxNum > 0 and math.floor(idxNum / 5) + 1 or 1)
                     local sortScore = (rank * 1000) + (studVal and (studVal * 100) or 0) + idxNum
@@ -272,6 +272,15 @@ end
 
 buildCreatureDatabase()
 
+local function formatStudSizeLabel(studNum)
+    local n = tonumber(studNum)
+    if not n then return "Normal" end
+    if n >= 0.45 then return "Raksasa" end
+    if n >= 0.30 then return "Sangat Besar" end
+    if n >= 0.20 then return "Besar" end
+    return "Normal"
+end
+
 local function getCreatureMeta(modelName, modelInstance)
     local key = tostring(modelName or ""):lower()
     local info = CreatureDB[key]
@@ -292,7 +301,7 @@ local function getCreatureMeta(modelName, modelInstance)
     end
 
     local sizeNum = studAttr or (info and info.stud)
-    local sizeText = sizeNum and string.format("%.4f stud", sizeNum) or "-"
+    local sizeText = formatStudSizeLabel(sizeNum)
 
     if info then
         return info.shown, info.tier, info.rank, info.stage, info.income, info.hasRealIncome, sizeText, variantText
@@ -370,7 +379,7 @@ local sellRarities = {}
 local autoSellRunning = false
 
 local shootRunning = false
-local autoShotBestEnabled = true -- aktif di belakang layar
+local autoShotBestEnabled = true
 
 local autoPowerRunning = false
 local autoPowerSessionId = 0
@@ -380,7 +389,7 @@ local autoBuyGunEnabled = false
 local autoEquipGunEnabled = false
 local autoUpgradeTikiEnabled = false
 
-local smoothAimEnabled = false -- tidak ada animasi saat melakukan shot
+local smoothAimEnabled = false
 local notifyEnabled = true
 
 local currentLockedTarget = nil
@@ -388,6 +397,60 @@ local totalShots = 0
 local totalKills = 0
 local trackedAliveMap = {}
 local shotTargetIds = {}
+
+-- BYPASS ANIMASI SCOPEZONE KHUSUS SAAT AUTO SHOOT AKTIF
+local hookedFuncs = {}
+local function hookMethodSafe(tbl, methodName, bypassWhenShooting)
+    if type(tbl) ~= "table" or type(tbl[methodName]) ~= "function" then return end
+    local orig = tbl[methodName]
+    if hookedFuncs[orig] then return end
+
+    local replacement = function(...)
+        if shootRunning and bypassWhenShooting() then
+            return
+        end
+        return orig(...)
+    end
+
+    local hooked = false
+    if type(hookfunction) == "function" then
+        local ok = pcall(function()
+            hookfunction(orig, replacement)
+            hooked = true
+        end)
+    end
+    if not hooked then
+        pcall(function()
+            tbl[methodName] = replacement
+            hooked = true
+        end)
+    end
+
+    if hooked then
+        hookedFuncs[orig] = true
+    end
+end
+
+do
+    local ps = lp:FindFirstChild("PlayerScripts")
+    local clientFolder = ps and ps:FindFirstChild("Client")
+    if clientFolder then
+        local screenFadeMod = safeRequire(clientFolder:FindFirstChild("ScreenFade"))
+        local shotCutsceneMod = safeRequire(clientFolder:FindFirstChild("ShotCutscene"))
+        local scopeMod = safeRequire(clientFolder:FindFirstChild("Scope"))
+
+        if screenFadeMod then
+            hookMethodSafe(screenFadeMod, "toBlack", function() return true end)
+            hookMethodSafe(screenFadeMod, "clear", function() return true end)
+        end
+        if shotCutsceneMod then
+            hookMethodSafe(shotCutsceneMod, "intro", function() return true end)
+        end
+        if scopeMod then
+            hookMethodSafe(scopeMod, "enter", function() return true end)
+        end
+    end
+end
 
 local function getTargetAimPosition(model)
     if not model or not model.Parent then return nil end
@@ -403,36 +466,6 @@ local function getTargetAimPosition(model)
     end
     return nil
 end
-
-local aimRenderConn = RunService.RenderStepped:Connect(function(dt)
-    if not shootRunning or not smoothAimEnabled or not currentLockedTarget then return end
-    local model = currentLockedTarget.instance
-    if not model or not model.Parent then return end
-
-    local aimPos = getTargetAimPosition(model)
-    if not aimPos then return end
-
-    local char = lp.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    local alpha = math.clamp(dt * 14, 0.08, 0.45)
-
-    if hrp then
-        local lookFlat = Vector3.new(aimPos.X, hrp.Position.Y, aimPos.Z)
-        if (lookFlat - hrp.Position).Magnitude > 0.5 then
-            local goalCFrame = CFrame.lookAt(hrp.Position, lookFlat)
-            pcall(function() hrp.CFrame = hrp.CFrame:Lerp(goalCFrame, alpha) end)
-        end
-    end
-
-    local cam = Workspace.CurrentCamera
-    if cam then
-        local camPos = cam.CFrame.Position
-        if (aimPos - camPos).Magnitude > 1 then
-            local targetCam = CFrame.lookAt(camPos, aimPos)
-            pcall(function() cam.CFrame = cam.CFrame:Lerp(targetCam, alpha) end)
-        end
-    end
-end)
 
 local function getMyAfkStation()
     local afkFolder = Workspace:FindFirstChild("AfkStations")
@@ -785,7 +818,6 @@ local TIER_COLORS = {
     ["mythic"] = Color3.fromRGB(248, 113, 113),
     ["secret"] = Color3.fromRGB(244, 114, 182),
     ["mystery"] = Color3.fromRGB(251, 146, 60),
-    ["v2"] = Color3.fromRGB(74, 222, 128),
 }
 
 local ICON_W, ICON_H = 48, 48
@@ -801,13 +833,13 @@ if not putGui(gui) then
     warn("[RAMHub] gagal memasang GUI ke parent mana pun")
 end
 
--- TOAST NOTIFIKASI SHOT (DATA ASLI: NAMA/BADGE HEWAN, RARITY, UKURAN STUD, INCOME, VARIAN)
+-- TOAST NOTIFIKASI SHOT (GAYA KARTU SEPERTI GAMBAR DI KANAN)
 local toastHost
 do
     toastHost = Instance.new("Frame")
     toastHost.Name = "ToastHost"
-    toastHost.Size = UDim2.fromOffset(252, 198)
-    toastHost.Position = UDim2.new(1, -264, 0, 56)
+    toastHost.Size = UDim2.fromOffset(226, 216)
+    toastHost.Position = UDim2.new(1, -238, 0, 56)
     toastHost.BackgroundTransparency = 1
     toastHost.ZIndex = 9500
     toastHost.Parent = gui
@@ -832,90 +864,104 @@ local function pushShotToast(titleText, subText, accentColor, metaInfo)
 
     metaInfo = metaInfo or {}
     local isShotCard = (metaInfo.animalName ~= nil)
-    local cardH = isShotCard and 60 or 38
+    local cardH = isShotCard and 68 or 38
     local borderCol = accentColor or C.SUCCESS
 
     local card = Instance.new("Frame")
     card.LayoutOrder = toastSeq
     card.Size = UDim2.new(1, 0, 0, cardH)
-    card.BackgroundColor3 = C.BG_SIDEBAR
-    card.BackgroundTransparency = 0.06
+    card.BackgroundColor3 = Color3.fromRGB(24, 28, 38)
+    card.BackgroundTransparency = 0.04
     card.BorderSizePixel = 0
     card.ZIndex = 9501
     card.Parent = toastHost
-    addCorner(card, 8)
-    local st = addStroke(card, borderCol, 1.1)
+    addCorner(card, 9)
+    local st = addStroke(card, Color3.fromRGB(245, 196, 48), 1.4)
 
     if isShotCard then
-        local badgeHolder = Instance.new("Frame")
-        badgeHolder.Size = UDim2.fromOffset(44, 44)
-        badgeHolder.Position = UDim2.fromOffset(8, 8)
-        badgeHolder.BackgroundColor3 = C.BG_CARD
-        badgeHolder.BorderSizePixel = 0
-        badgeHolder.ZIndex = 9502
-        badgeHolder.Parent = card
-        addCorner(badgeHolder, 7)
-        local badgeStroke = addStroke(badgeHolder, borderCol, 1)
+        local leftBox = Instance.new("Frame")
+        leftBox.Size = UDim2.fromOffset(50, 52)
+        leftBox.Position = UDim2.fromOffset(8, 8)
+        leftBox.BackgroundColor3 = Color3.fromRGB(48, 52, 62)
+        leftBox.BorderSizePixel = 0
+        leftBox.ZIndex = 9502
+        leftBox.Parent = card
+        addCorner(leftBox, 7)
+        local leftStroke = addStroke(leftBox, Color3.fromRGB(15, 18, 26), 1.4)
 
-        local badgeLbl = Instance.new("TextLabel")
-        badgeLbl.Size = UDim2.fromScale(1, 1)
-        badgeLbl.BackgroundTransparency = 1
-        badgeLbl.Text = string.sub(tostring(metaInfo.animalName or "?"), 1, 3):upper()
-        badgeLbl.TextColor3 = C.SUCCESS
-        badgeLbl.Font = FONT.DISPLAY
-        badgeLbl.TextSize = 11
-        badgeLbl.ZIndex = 9503
-        badgeLbl.Parent = badgeHolder
+        local leftTag = Instance.new("TextLabel")
+        leftTag.Size = UDim2.fromScale(1, 1)
+        leftTag.BackgroundTransparency = 1
+        leftTag.Text = string.sub(tostring(metaInfo.animalName or "?"), 1, 3):upper()
+        leftTag.TextColor3 = C.TEXT
+        leftTag.Font = FONT.DISPLAY
+        leftTag.TextSize = 11
+        leftTag.ZIndex = 9503
+        leftTag.Parent = leftBox
+
+        local varLbl = Instance.new("TextLabel")
+        varLbl.Size = UDim2.new(1, -66, 0, 10)
+        varLbl.Position = UDim2.fromOffset(64, 5)
+        varLbl.BackgroundTransparency = 1
+        varLbl.Text = string.upper(tostring(metaInfo.variant or "NORMAL")) .. " • " .. tostring(metaInfo.rarity or "Unknown")
+        varLbl.TextColor3 = Color3.fromRGB(185, 195, 210)
+        varLbl.Font = FONT.BOLD
+        varLbl.TextSize = 7
+        varLbl.TextXAlignment = Enum.TextXAlignment.Left
+        varLbl.TextTruncate = Enum.TextTruncate.AtEnd
+        varLbl.ZIndex = 9502
+        varLbl.Parent = card
 
         local nameLbl = Instance.new("TextLabel")
-        nameLbl.Size = UDim2.new(1, -64, 0, 14)
-        nameLbl.Position = UDim2.fromOffset(58, 5)
+        nameLbl.Size = UDim2.new(1, -66, 0, 15)
+        nameLbl.Position = UDim2.fromOffset(64, 15)
         nameLbl.BackgroundTransparency = 1
-        nameLbl.Text = tostring(metaInfo.animalName) .. " • " .. tostring(titleText or "+1 Kill")
-        nameLbl.TextColor3 = C.SUCCESS
-        nameLbl.Font = FONT.BOLD
-        nameLbl.TextSize = 10
+        nameLbl.Text = tostring(metaInfo.animalName)
+        nameLbl.TextColor3 = C.TEXT
+        nameLbl.Font = FONT.DISPLAY
+        nameLbl.TextSize = 12
         nameLbl.TextXAlignment = Enum.TextXAlignment.Left
         nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
         nameLbl.ZIndex = 9502
         nameLbl.Parent = card
 
-        local row1Lbl = Instance.new("TextLabel")
-        row1Lbl.Size = UDim2.new(1, -64, 0, 12)
-        row1Lbl.Position = UDim2.fromOffset(58, 20)
-        row1Lbl.BackgroundTransparency = 1
-        row1Lbl.Text = string.format("Rarity: %s | Ukuran: %s", tostring(metaInfo.rarity or "Unknown"), tostring(metaInfo.size or "-"))
-        row1Lbl.TextColor3 = C.TEXT
-        row1Lbl.Font = FONT.SEMI
-        row1Lbl.TextSize = 8
-        row1Lbl.TextXAlignment = Enum.TextXAlignment.Left
-        row1Lbl.TextTruncate = Enum.TextTruncate.AtEnd
-        row1Lbl.ZIndex = 9502
-        row1Lbl.Parent = card
+        local sizeLbl = Instance.new("TextLabel")
+        sizeLbl.Size = UDim2.new(1, -66, 0, 11)
+        sizeLbl.Position = UDim2.fromOffset(64, 30)
+        sizeLbl.BackgroundTransparency = 1
+        sizeLbl.Text = string.upper(tostring(metaInfo.size or "Normal"))
+        sizeLbl.TextColor3 = Color3.fromRGB(165, 175, 190)
+        sizeLbl.Font = FONT.BOLD
+        sizeLbl.TextSize = 8
+        sizeLbl.TextXAlignment = Enum.TextXAlignment.Left
+        sizeLbl.TextTruncate = Enum.TextTruncate.AtEnd
+        sizeLbl.ZIndex = 9502
+        sizeLbl.Parent = card
 
-        local row2Lbl = Instance.new("TextLabel")
-        row2Lbl.Size = UDim2.new(1, -64, 0, 12)
-        row2Lbl.Position = UDim2.fromOffset(58, 33)
-        row2Lbl.BackgroundTransparency = 1
-        row2Lbl.Text = string.format("Income: %s | Varian: %s", tostring(metaInfo.incomeText or "-"), tostring(metaInfo.variant or "Normal"))
-        row2Lbl.TextColor3 = C.SUCCESS
-        row2Lbl.Font = FONT.BOLD
-        row2Lbl.TextSize = 8
-        row2Lbl.TextXAlignment = Enum.TextXAlignment.Left
-        row2Lbl.TextTruncate = Enum.TextTruncate.AtEnd
-        row2Lbl.ZIndex = 9502
-        row2Lbl.Parent = card
+        local incLbl = Instance.new("TextLabel")
+        incLbl.Size = UDim2.new(1, -66, 0, 13)
+        incLbl.Position = UDim2.fromOffset(64, 42)
+        incLbl.BackgroundTransparency = 1
+        incLbl.Text = tostring(metaInfo.incomeText or "-")
+        incLbl.TextColor3 = C.SUCCESS
+        incLbl.Font = FONT.DISPLAY
+        incLbl.TextSize = 10
+        incLbl.TextXAlignment = Enum.TextXAlignment.Left
+        incLbl.TextTruncate = Enum.TextTruncate.AtEnd
+        incLbl.ZIndex = 9502
+        incLbl.Parent = card
 
         task.delay(2.6, function()
             if card and card.Parent then
                 local tw = TweenService:Create(card, TweenInfo.new(0.25), { BackgroundTransparency = 1 })
-                TweenService:Create(badgeHolder, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
-                TweenService:Create(badgeLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
+                TweenService:Create(leftBox, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
+                TweenService:Create(leftTag, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
+                TweenService:Create(varLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
                 TweenService:Create(nameLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
-                TweenService:Create(row1Lbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
-                TweenService:Create(row2Lbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
+                TweenService:Create(sizeLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
+                TweenService:Create(incLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
                 TweenService:Create(st, TweenInfo.new(0.25), { Transparency = 1 }):Play()
-                TweenService:Create(badgeStroke, TweenInfo.new(0.25), { Transparency = 1 }):Play()
+                TweenService:Create(leftStroke, TweenInfo.new(0.25), { Transparency = 1 }):Play()
                 tw:Play()
                 tw.Completed:Wait()
                 if card and card.Parent then card:Destroy() end
@@ -1596,7 +1642,7 @@ end
 
 -- TAB 1: MAIN
 local startShootSwitch, rarityDropBtn, rarityPanel
-local searchInput, syncBtn, clearSelBtn, speciesScroll
+local searchInput, clearSelBtn, speciesScroll
 do
     startShootSwitch = createPillToggleRow(pageMain, 1, "Start Auto Shoot", {
         height = 30,
@@ -1617,7 +1663,7 @@ do
     searchRow.Parent = pageMain
 
     searchInput = Instance.new("TextBox")
-    searchInput.Size = UDim2.new(0.58, -3, 1, 0)
+    searchInput.Size = UDim2.new(0.74, -4, 1, 0)
     searchInput.BackgroundColor3 = C.BG_CARD
     searchInput.Text = ""
     searchInput.PlaceholderText = "Cari hewan..."
@@ -1631,24 +1677,11 @@ do
     addCorner(searchInput, 6)
     addStroke(searchInput, C.BORDER, 1)
 
-    syncBtn = Instance.new("TextButton")
-    syncBtn.Size = UDim2.new(0.21, -2, 1, 0)
-    syncBtn.Position = UDim2.new(0.58, 2, 0, 0)
-    syncBtn.BackgroundColor3 = C.BG_CARD
-    syncBtn.Text = "Sync"
-    syncBtn.TextColor3 = C.TEXT
-    syncBtn.Font = FONT.BOLD
-    syncBtn.TextSize = 10
-    syncBtn.ZIndex = 104
-    syncBtn.Parent = searchRow
-    addCorner(syncBtn, 6)
-    addStroke(syncBtn, C.TEXT, 1)
-
     clearSelBtn = Instance.new("TextButton")
-    clearSelBtn.Size = UDim2.new(0.21, 0, 1, 0)
-    clearSelBtn.Position = UDim2.new(0.79, 0, 0, 0)
+    clearSelBtn.Size = UDim2.new(0.26, 0, 1, 0)
+    clearSelBtn.Position = UDim2.new(0.74, 0, 0, 0)
     clearSelBtn.BackgroundColor3 = C.BG_CARD
-    clearSelBtn.Text = "Reset"
+    clearSelBtn.Text = "RESET"
     clearSelBtn.TextColor3 = C.TEXT
     clearSelBtn.Font = FONT.BOLD
     clearSelBtn.TextSize = 10
@@ -1699,7 +1732,7 @@ local sellRarityDropBtn = createActionCardButton(pageAuto, 6, "  ▼ Sell Rarity
 sellRarityDropBtn.TextXAlignment = Enum.TextXAlignment.Left
 local sellRarityPanel = makeChipPanel(pageAuto, 7)
 
--- TAB 4: MISC (Claim bonus dihapus)
+-- TAB 4: MISC
 local fxSwitch = createPillToggleRow(pageMisc, 1, "Visual Peluru (Shot FX)")
 fxSwitch.setState(CONFIG.SEND_SHOT_FX)
 local infoCard = createActionCardButton(pageMisc, 2, "Scope Range Saat Ini: " .. getCurrentScopePowerText(), C.BG_CARD, C.TEXT)
@@ -2034,7 +2067,7 @@ local function scanLiveHerdView()
                 pushShotToast("Shot Berhasil", "+1 Kill", C.SUCCESS, {
                     animalName = meta.name,
                     rarity = meta.tier,
-                    size = meta.size or shotInfo.size or "-",
+                    size = meta.size or shotInfo.size or "Normal",
                     incomeText = incDisplay,
                     variant = meta.variant or shotInfo.variant or "Normal",
                 })
@@ -2360,14 +2393,11 @@ local function runAutoShootLoop()
                 if shootRunning and target.instance and target.instance.Parent then
                     local livePos = getTargetAimPosition(target.instance)
                     if isStageUnlocked(target.stage, livePos) then
-                        if RE.ScopeUse and RE.ScopeUse:IsA("RemoteEvent") then
-                            pcall(function() RE.ScopeUse:FireServer(true) end)
-                        end
                         if RE.HerdShoot then
                             shotTargetIds[target.herdId] = {
                                 name = target.name,
                                 tier = target.tier,
-                                size = target.size or "-",
+                                size = target.size or "Normal",
                                 variant = target.variant or "Normal",
                                 time = os.clock(),
                             }
@@ -2479,11 +2509,6 @@ fxSwitch.button.MouseButton1Click:Connect(function()
 end)
 
 searchInput:GetPropertyChangedSignal("Text"):Connect(renderAnimalList)
-syncBtn.MouseButton1Click:Connect(function()
-    renderRarityChips()
-    renderSellRarityChips()
-    renderAnimalList()
-end)
 clearSelBtn.MouseButton1Click:Connect(function()
     selectedSpecies = {}
     selectedTiers = {}
@@ -2507,7 +2532,6 @@ for _, tbl in ipairs({ gEnv, _G }) do
             autoUpgradeTikiEnabled = false
             autoSellRunning = false
             currentLockedTarget = nil
-            if aimRenderConn then pcall(function() aimRenderConn:Disconnect() end) end
             if telemetryConn then pcall(function() telemetryConn:Disconnect() end) end
             pcall(function() if gui then gui:Destroy() end end)
         end
