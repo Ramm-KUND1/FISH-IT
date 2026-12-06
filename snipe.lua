@@ -158,7 +158,7 @@ local AvailableTiers = {}
 local ScopeReachMod = nil
 local GunShopMod = nil
 local PetsMod = nil
-local ThumbsMod = nil
+local IconsMod = nil
 local GunCatalog = {}
 
 local sharedFolder = ReplicatedStorage and ReplicatedStorage:FindFirstChild("Shared")
@@ -172,7 +172,7 @@ do
     local ps = lp and lp:FindFirstChild("PlayerScripts")
     local client = ps and ps:FindFirstChild("Client")
     if client then
-        ThumbsMod = safeRequire(client:FindFirstChild("Thumbs"))
+        IconsMod = safeRequire(client:FindFirstChild("Icons"))
     end
 end
 
@@ -841,7 +841,7 @@ if not putGui(gui) then
     warn("[RAMHub] gagal memasang GUI ke parent mana pun")
 end
 
--- TOAST NOTIFIKASI SHOT (IKON THUMBS TANPA TEKS POTONGAN NAMA)
+-- TOAST NOTIFIKASI SHOT (SPRITE SHEET ASLI ICONS.CREATURES + AUTO HILANG 2.5S)
 local toastHost
 do
     toastHost = Instance.new("Frame")
@@ -859,6 +859,22 @@ do
     toastLayout.Parent = toastHost
 end
 
+local function findCreatureIconEntry(animalName)
+    if not IconsMod or type(IconsMod.Creatures) ~= "table" then return nil end
+    local raw = tostring(animalName or "")
+    if raw == "" then return nil end
+    if type(IconsMod.Creatures[raw]) == "table" then
+        return IconsMod.Creatures[raw]
+    end
+    local low = raw:lower()
+    for k, v in pairs(IconsMod.Creatures) do
+        if type(k) == "string" and k:lower() == low and type(v) == "table" then
+            return v
+        end
+    end
+    return nil
+end
+
 local toastSeq = 0
 local function pushShotToast(titleText, subText, accentColor, metaInfo)
     if not notifyEnabled or not toastHost or not toastHost.Parent then return end
@@ -868,14 +884,18 @@ local function pushShotToast(titleText, subText, accentColor, metaInfo)
     for _, ch in ipairs(toastHost:GetChildren()) do
         if ch:IsA("Frame") then table.insert(existing, ch) end
     end
-    if #existing >= 3 then pcall(function() existing[1]:Destroy() end) end
+    while #existing >= 2 do
+        local oldest = table.remove(existing, 1)
+        pcall(function() oldest:Destroy() end)
+    end
 
     metaInfo = metaInfo or {}
-    local isShotCard = (metaInfo.animalName ~= nil)
-    local cardH = isShotCard and 68 or 38
+    local hasAnimal = (metaInfo.animalName ~= nil and tostring(metaInfo.animalName) ~= "")
+    local cardH = hasAnimal and 68 or 40
     local borderCol = accentColor or C.SUCCESS
 
     local card = Instance.new("Frame")
+    card.Name = "ShotToast_" .. tostring(toastSeq)
     card.LayoutOrder = toastSeq
     card.Size = UDim2.new(1, 0, 0, cardH)
     card.BackgroundColor3 = Color3.fromRGB(24, 28, 38)
@@ -884,9 +904,9 @@ local function pushShotToast(titleText, subText, accentColor, metaInfo)
     card.ZIndex = 9501
     card.Parent = toastHost
     addCorner(card, 9)
-    local st = addStroke(card, Color3.fromRGB(245, 196, 48), 1.4)
+    addStroke(card, Color3.fromRGB(245, 196, 48), 1.4)
 
-    if isShotCard then
+    if hasAnimal then
         local leftBox = Instance.new("Frame")
         leftBox.Size = UDim2.fromOffset(50, 52)
         leftBox.Position = UDim2.fromOffset(8, 8)
@@ -895,29 +915,43 @@ local function pushShotToast(titleText, subText, accentColor, metaInfo)
         leftBox.ZIndex = 9502
         leftBox.Parent = card
         addCorner(leftBox, 7)
-        local leftStroke = addStroke(leftBox, Color3.fromRGB(15, 18, 26), 1.4)
+        addStroke(leftBox, Color3.fromRGB(15, 18, 26), 1.4)
 
-        local iconObj = nil
         local animalKey = tostring(metaInfo.rawName or metaInfo.animalName or "")
-        local mutArg = (metaInfo.variant and tostring(metaInfo.variant) ~= "" and tostring(metaInfo.variant):lower() ~= "normal")
-            and tostring(metaInfo.variant) or nil
+        local iconEntry = findCreatureIconEntry(animalKey)
+        if iconEntry and IconsMod and type(IconsMod.Sheets) == "table" then
+            local sheetIdx = tonumber(iconEntry[1]) or 1
+            local colIdx = tonumber(iconEntry[2]) or 0
+            local rowIdx = tonumber(iconEntry[3]) or 0
+            local tileSize = tonumber(IconsMod.Size) or 128
 
-        if ThumbsMod and type(ThumbsMod.creature) == "function" and animalKey ~= "" then
-            pcall(function()
-                if type(ThumbsMod.preloadFinish) == "function" and mutArg then
-                    ThumbsMod.preloadFinish(animalKey)
-                end
-                iconObj = ThumbsMod.creature(leftBox, animalKey, {
-                    ZIndex = 9503,
-                }, mutArg)
-            end)
+            local mutStr = tostring(metaInfo.variant or "")
+            local hasMut = (mutStr ~= "" and mutStr:lower() ~= "normal")
+            local normalSheet = type(IconsMod.Sheets.Normal) == "table" and IconsMod.Sheets.Normal[sheetIdx] or nil
+            local finishSheet = type(IconsMod.Sheets.Finish) == "table" and IconsMod.Sheets.Finish[sheetIdx] or nil
+            local chosenImg = (hasMut and finishSheet) or normalSheet
+
+            if chosenImg then
+                local imgLbl = Instance.new("ImageLabel")
+                imgLbl.Name = "CreatureIcon"
+                imgLbl.Size = UDim2.fromScale(1, 1)
+                imgLbl.BackgroundTransparency = 1
+                imgLbl.Image = tostring(chosenImg)
+                imgLbl.ImageRectOffset = Vector2.new(colIdx * tileSize, rowIdx * tileSize)
+                imgLbl.ImageRectSize = Vector2.new(tileSize, tileSize)
+                imgLbl.ScaleType = Enum.ScaleType.Fit
+                imgLbl.ZIndex = 9503
+                imgLbl.Parent = leftBox
+            end
         end
 
+        local varStr = tostring(metaInfo.variant or "Normal")
+        local rarStr = tostring(metaInfo.rarity or "Unknown")
         local varLbl = Instance.new("TextLabel")
         varLbl.Size = UDim2.new(1, -66, 0, 10)
         varLbl.Position = UDim2.fromOffset(64, 5)
         varLbl.BackgroundTransparency = 1
-        varLbl.Text = string.upper(tostring(metaInfo.variant or "NORMAL")) .. " • " .. tostring(metaInfo.rarity or "Unknown")
+        varLbl.Text = string.upper(varStr) .. " • " .. rarStr
         varLbl.TextColor3 = Color3.fromRGB(185, 195, 210)
         varLbl.Font = FONT.BOLD
         varLbl.TextSize = 7
@@ -939,11 +973,12 @@ local function pushShotToast(titleText, subText, accentColor, metaInfo)
         nameLbl.ZIndex = 9502
         nameLbl.Parent = card
 
+        local sizeStr = tostring(metaInfo.size or "Normal")
         local sizeLbl = Instance.new("TextLabel")
         sizeLbl.Size = UDim2.new(1, -66, 0, 11)
         sizeLbl.Position = UDim2.fromOffset(64, 30)
         sizeLbl.BackgroundTransparency = 1
-        sizeLbl.Text = string.upper(tostring(metaInfo.size or "Normal"))
+        sizeLbl.Text = string.upper(sizeStr) .. (subText and (" • " .. tostring(subText)) or "")
         sizeLbl.TextColor3 = Color3.fromRGB(165, 175, 190)
         sizeLbl.Font = FONT.BOLD
         sizeLbl.TextSize = 8
@@ -952,11 +987,15 @@ local function pushShotToast(titleText, subText, accentColor, metaInfo)
         sizeLbl.ZIndex = 9502
         sizeLbl.Parent = card
 
+        local incStr = tostring(metaInfo.incomeText or "")
+        if incStr == "" or incStr == "-" then
+            incStr = tostring(titleText or "Shot Berhasil")
+        end
         local incLbl = Instance.new("TextLabel")
         incLbl.Size = UDim2.new(1, -66, 0, 13)
         incLbl.Position = UDim2.fromOffset(64, 42)
         incLbl.BackgroundTransparency = 1
-        incLbl.Text = tostring(metaInfo.incomeText or "-")
+        incLbl.Text = incStr
         incLbl.TextColor3 = C.SUCCESS
         incLbl.Font = FONT.DISPLAY
         incLbl.TextSize = 10
@@ -964,34 +1003,6 @@ local function pushShotToast(titleText, subText, accentColor, metaInfo)
         incLbl.TextTruncate = Enum.TextTruncate.AtEnd
         incLbl.ZIndex = 9502
         incLbl.Parent = card
-
-        task.delay(2.6, function()
-            if card and card.Parent then
-                local tw = TweenService:Create(card, TweenInfo.new(0.25), { BackgroundTransparency = 1 })
-                TweenService:Create(leftBox, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
-                if iconObj and iconObj.Parent then
-                    pcall(function()
-                        if iconObj:IsA("ImageLabel") or iconObj:IsA("ViewportFrame") then
-                            TweenService:Create(iconObj, TweenInfo.new(0.25), { ImageTransparency = 1 }):Play()
-                        end
-                        for _, sub in ipairs(iconObj:GetDescendants()) do
-                            if sub:IsA("ImageLabel") then
-                                TweenService:Create(sub, TweenInfo.new(0.25), { ImageTransparency = 1 }):Play()
-                            end
-                        end
-                    end)
-                end
-                TweenService:Create(varLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
-                TweenService:Create(nameLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
-                TweenService:Create(sizeLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
-                TweenService:Create(incLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
-                TweenService:Create(st, TweenInfo.new(0.25), { Transparency = 1 }):Play()
-                TweenService:Create(leftStroke, TweenInfo.new(0.25), { Transparency = 1 }):Play()
-                tw:Play()
-                tw.Completed:Wait()
-                if card and card.Parent then card:Destroy() end
-            end
-        end)
     else
         local bar = Instance.new("Frame")
         bar.Size = UDim2.new(0, 3, 1, -10)
@@ -1004,41 +1015,39 @@ local function pushShotToast(titleText, subText, accentColor, metaInfo)
 
         local t1 = Instance.new("TextLabel")
         t1.Size = UDim2.new(1, -16, 0, 14)
-        t1.Position = UDim2.fromOffset(12, 4)
+        t1.Position = UDim2.fromOffset(12, 5)
         t1.BackgroundTransparency = 1
-        t1.Text = tostring(titleText or "")
+        t1.Text = tostring(titleText or "Info")
         t1.TextColor3 = borderCol
         t1.Font = FONT.BOLD
         t1.TextSize = 10
         t1.TextXAlignment = Enum.TextXAlignment.Left
+        t1.TextTruncate = Enum.TextTruncate.AtEnd
         t1.ZIndex = 9502
         t1.Parent = card
 
         local t2 = Instance.new("TextLabel")
         t2.Size = UDim2.new(1, -16, 0, 13)
-        t2.Position = UDim2.fromOffset(12, 19)
+        t2.Position = UDim2.fromOffset(12, 20)
         t2.BackgroundTransparency = 1
         t2.Text = tostring(subText or "")
         t2.TextColor3 = C.TEXT
         t2.Font = FONT.SEMI
         t2.TextSize = 9
         t2.TextXAlignment = Enum.TextXAlignment.Left
+        t2.TextTruncate = Enum.TextTruncate.AtEnd
         t2.ZIndex = 9502
         t2.Parent = card
+    end
 
-        task.delay(2.0, function()
-            if card and card.Parent then
-                local tw = TweenService:Create(card, TweenInfo.new(0.25), { BackgroundTransparency = 1 })
-                TweenService:Create(t1, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
-                TweenService:Create(t2, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
-                TweenService:Create(bar, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
-                TweenService:Create(st, TweenInfo.new(0.25), { Transparency = 1 }):Play()
-                tw:Play()
-                tw.Completed:Wait()
-                if card and card.Parent then card:Destroy() end
+    task.delay(2.5, function()
+        pcall(function()
+            if card then
+                card.Visible = false
+                card:Destroy()
             end
         end)
-    end
+    end)
 end
 
 -- ICON TOGGLE & MAIN WINDOW
