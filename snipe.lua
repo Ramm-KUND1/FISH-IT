@@ -158,6 +158,7 @@ local AvailableTiers = {}
 local ScopeReachMod = nil
 local GunShopMod = nil
 local PetsMod = nil
+local ThumbsMod = nil
 local GunCatalog = {}
 
 local sharedFolder = ReplicatedStorage and ReplicatedStorage:FindFirstChild("Shared")
@@ -165,6 +166,14 @@ if sharedFolder then
     ScopeReachMod = safeRequire(sharedFolder:FindFirstChild("ScopeReach"))
     GunShopMod = safeRequire(sharedFolder:FindFirstChild("GunShop"))
     PetsMod = safeRequire(sharedFolder:FindFirstChild("Pets"))
+end
+
+do
+    local ps = lp and lp:FindFirstChild("PlayerScripts")
+    local client = ps and ps:FindFirstChild("Client")
+    if client then
+        ThumbsMod = safeRequire(client:FindFirstChild("Thumbs"))
+    end
 end
 
 local function buildGunCatalog()
@@ -389,7 +398,6 @@ local autoBuyGunEnabled = false
 local autoEquipGunEnabled = false
 local autoUpgradeTikiEnabled = false
 
-local smoothAimEnabled = false
 local notifyEnabled = true
 
 local currentLockedTarget = nil
@@ -414,7 +422,7 @@ local function hookMethodSafe(tbl, methodName, bypassWhenShooting)
 
     local hooked = false
     if type(hookfunction) == "function" then
-        local ok = pcall(function()
+        pcall(function()
             hookfunction(orig, replacement)
             hooked = true
         end)
@@ -833,7 +841,7 @@ if not putGui(gui) then
     warn("[RAMHub] gagal memasang GUI ke parent mana pun")
 end
 
--- TOAST NOTIFIKASI SHOT (GAYA KARTU SEPERTI GAMBAR DI KANAN)
+-- TOAST NOTIFIKASI SHOT (IKON THUMBS TANPA TEKS POTONGAN NAMA)
 local toastHost
 do
     toastHost = Instance.new("Frame")
@@ -889,15 +897,21 @@ local function pushShotToast(titleText, subText, accentColor, metaInfo)
         addCorner(leftBox, 7)
         local leftStroke = addStroke(leftBox, Color3.fromRGB(15, 18, 26), 1.4)
 
-        local leftTag = Instance.new("TextLabel")
-        leftTag.Size = UDim2.fromScale(1, 1)
-        leftTag.BackgroundTransparency = 1
-        leftTag.Text = string.sub(tostring(metaInfo.animalName or "?"), 1, 3):upper()
-        leftTag.TextColor3 = C.TEXT
-        leftTag.Font = FONT.DISPLAY
-        leftTag.TextSize = 11
-        leftTag.ZIndex = 9503
-        leftTag.Parent = leftBox
+        local iconObj = nil
+        local animalKey = tostring(metaInfo.rawName or metaInfo.animalName or "")
+        local mutArg = (metaInfo.variant and tostring(metaInfo.variant) ~= "" and tostring(metaInfo.variant):lower() ~= "normal")
+            and tostring(metaInfo.variant) or nil
+
+        if ThumbsMod and type(ThumbsMod.creature) == "function" and animalKey ~= "" then
+            pcall(function()
+                if type(ThumbsMod.preloadFinish) == "function" and mutArg then
+                    ThumbsMod.preloadFinish(animalKey)
+                end
+                iconObj = ThumbsMod.creature(leftBox, animalKey, {
+                    ZIndex = 9503,
+                }, mutArg)
+            end)
+        end
 
         local varLbl = Instance.new("TextLabel")
         varLbl.Size = UDim2.new(1, -66, 0, 10)
@@ -955,7 +969,18 @@ local function pushShotToast(titleText, subText, accentColor, metaInfo)
             if card and card.Parent then
                 local tw = TweenService:Create(card, TweenInfo.new(0.25), { BackgroundTransparency = 1 })
                 TweenService:Create(leftBox, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
-                TweenService:Create(leftTag, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
+                if iconObj and iconObj.Parent then
+                    pcall(function()
+                        if iconObj:IsA("ImageLabel") or iconObj:IsA("ViewportFrame") then
+                            TweenService:Create(iconObj, TweenInfo.new(0.25), { ImageTransparency = 1 }):Play()
+                        end
+                        for _, sub in ipairs(iconObj:GetDescendants()) do
+                            if sub:IsA("ImageLabel") then
+                                TweenService:Create(sub, TweenInfo.new(0.25), { ImageTransparency = 1 }):Play()
+                            end
+                        end
+                    end)
+                end
                 TweenService:Create(varLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
                 TweenService:Create(nameLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
                 TweenService:Create(sizeLbl, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
@@ -1522,7 +1547,6 @@ local pageAuto = createSidebarTab("automation", "Automation", "⚙", 2)
 createSidebarTab("livestatus", "Live Status", "〰", 3)
 local pageMisc = createSidebarTab("misc", "Misc", "❖", 4)
 
--- Komponen Kartu Action & Pill Switch (Aktif = Hijau, Nonaktif = Putih)
 local function createActionCardButton(parent, order, text, bgColor, textColor)
     local b = Instance.new("TextButton")
     b.LayoutOrder = order
@@ -1738,7 +1762,6 @@ fxSwitch.setState(CONFIG.SEND_SHOT_FX)
 local infoCard = createActionCardButton(pageMisc, 2, "Scope Range Saat Ini: " .. getCurrentScopePowerText(), C.BG_CARD, C.TEXT)
 infoCard.Active = false
 
--- tab "main" aktif pertama kali
 do
     local t = tabButtons["main"]
     t.grad.Enabled = true
@@ -2041,7 +2064,7 @@ local function scanLiveHerdView()
         if herdId then
             local shownName, tierName, rank, stageName, incomeVal, isRealIncome, sizeText, variantText = getCreatureMeta(model.Name, model)
             currentMap[herdId] = {
-                name = shownName, tier = tierName, income = incomeVal,
+                rawName = model.Name, name = shownName, tier = tierName, income = incomeVal,
                 isRealIncome = isRealIncome, size = sizeText, variant = variantText,
             }
             local pos = getTargetAimPosition(model)
@@ -2065,6 +2088,7 @@ local function scanLiveHerdView()
                 totalKills += 1
                 local incDisplay = (meta.isRealIncome and meta.income > 0) and ("$" .. formatShortNumber(meta.income) .. "/s") or "-"
                 pushShotToast("Shot Berhasil", "+1 Kill", C.SUCCESS, {
+                    rawName = meta.rawName or shotInfo.rawName,
                     animalName = meta.name,
                     rarity = meta.tier,
                     size = meta.size or shotInfo.size or "Normal",
@@ -2395,6 +2419,7 @@ local function runAutoShootLoop()
                     if isStageUnlocked(target.stage, livePos) then
                         if RE.HerdShoot then
                             shotTargetIds[target.herdId] = {
+                                rawName = target.rawName,
                                 name = target.name,
                                 tier = target.tier,
                                 size = target.size or "Normal",
