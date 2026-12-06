@@ -149,7 +149,7 @@ end
 -- CREATURE, PETS & GUNSHOP DATABASES
 local TIER_RANK = {
     ["common"] = 1, ["uncommon"] = 2, ["rare"] = 3, ["epic"] = 4, ["legendary"] = 5,
-    ["mythic"] = 6, ["mythical"] = 6, ["godly"] = 7, ["secret"] = 8, ["mystery"] = 9, ["event"] = 10,
+    ["mythic"] = 6, ["mythical"] = 6, ["divine"] = 7, ["godly"] = 7, ["secret"] = 8, ["mystery"] = 9, ["event"] = 10,
 }
 
 local MYTHIC_RANK = 6
@@ -833,12 +833,13 @@ local TIER_COLORS = {
     ["epic"] = Color3.fromRGB(192, 132, 252),
     ["legendary"] = Color3.fromRGB(250, 204, 21),
     ["mythic"] = Color3.fromRGB(248, 113, 113),
+    ["divine"] = Color3.fromRGB(125, 211, 252),
     ["secret"] = Color3.fromRGB(244, 114, 182),
     ["mystery"] = Color3.fromRGB(251, 146, 60),
 }
 
 local ICON_W, ICON_H = 48, 48
-local WIN_W, WIN_H = 548, 292
+local WIN_W, WIN_H = 556, 304
 
 local gui = Instance.new("ScreenGui")
 gui.Name = GUI_NAME
@@ -1287,7 +1288,7 @@ do
     local perfBox = Instance.new("Frame")
     perfBox.Name = "PerfTelemetryBox"
     perfBox.Size = UDim2.new(1, -16, 0, 86)
-    perfBox.Position = UDim2.fromOffset(8, 199)
+    perfBox.Position = UDim2.fromOffset(8, 205)
     perfBox.BackgroundTransparency = 1
     perfBox.ZIndex = 103
     perfBox.Parent = sidebar
@@ -1539,7 +1540,7 @@ local function createSidebarTab(key, labelText, iconGlyph, order)
 
     local pagePad = Instance.new("UIPadding")
     pagePad.PaddingRight = UDim.new(0, 3)
-    pagePad.PaddingBottom = UDim.new(0, 4)
+    pagePad.PaddingBottom = UDim.new(0, 6)
     pagePad.Parent = page
 
     tabButtons[key] = { btn = btn, lbl = lbl, glyph = glyphLbl, grad = grad }
@@ -1774,7 +1775,7 @@ local sellRarityDropBtn = createActionCardButton(pageAuto, 6, "  ▼ Sell Rarity
 sellRarityDropBtn.TextXAlignment = Enum.TextXAlignment.Left
 local sellRarityPanel = makeChipPanel(pageAuto, 7)
 
--- TAB 3: LIVE STATUS (NEXT SPAWN & LAST SPAWN - BARIS KE BAWAH, FILTER > MYTHIC)
+-- TAB 3: LIVE STATUS (NEXT SPAWN & LAST SPAWN RAPI, TANPA HERDID & T0)
 local spawnConn, announceConn
 local highTierSpawnState = {
     nextName = "-",
@@ -1785,14 +1786,15 @@ local highTierSpawnState = {
     lastName = "-",
     lastTier = "-",
     lastLane = "-",
-    lastId = "-",
-    lastT0 = nil,
     lastArrivalClock = 0,
 }
 
 local function makeVerticalStatusCard(parent, order, headerText, headerColor, lineCount)
-    local rowH = 14
-    local cardH = 8 + (lineCount * rowH) + ((lineCount - 1) * 2) + 4
+    local rowH = 18
+    local padV = 8
+    local gapY = 3
+    local totalLines = lineCount + 1 -- +1 untuk header
+    local cardH = (padV * 2) + (totalLines * rowH) + ((totalLines - 1) * gapY)
 
     local card = Instance.new("Frame")
     card.Name = headerText:gsub("%s+", "") .. "Card"
@@ -1802,18 +1804,18 @@ local function makeVerticalStatusCard(parent, order, headerText, headerColor, li
     card.BorderSizePixel = 0
     card.ZIndex = 104
     card.Parent = parent
-    addCorner(card, 7)
+    addCorner(card, 8)
     addStroke(card, C.BORDER, 1)
 
     local list = Instance.new("Frame")
-    list.Size = UDim2.new(1, -16, 1, -10)
-    list.Position = UDim2.fromOffset(8, 5)
+    list.Size = UDim2.new(1, -20, 1, -(padV * 2))
+    list.Position = UDim2.fromOffset(10, padV)
     list.BackgroundTransparency = 1
     list.ZIndex = 105
     list.Parent = card
 
     local layout = Instance.new("UIListLayout")
-    layout.Padding = UDim.new(0, 2)
+    layout.Padding = UDim.new(0, gapY)
     layout.SortOrder = Enum.SortOrder.LayoutOrder
     layout.Parent = list
 
@@ -1826,6 +1828,7 @@ local function makeVerticalStatusCard(parent, order, headerText, headerColor, li
     hdr.Font = FONT.DISPLAY
     hdr.TextSize = 10
     hdr.TextXAlignment = Enum.TextXAlignment.Left
+    hdr.TextYAlignment = Enum.TextYAlignment.Center
     hdr.ZIndex = 105
     hdr.Parent = list
 
@@ -1840,6 +1843,7 @@ local function makeVerticalStatusCard(parent, order, headerText, headerColor, li
         lbl.Font = (i == 1) and FONT.BOLD or FONT.SEMI
         lbl.TextSize = 9
         lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.TextYAlignment = Enum.TextYAlignment.Center
         lbl.TextTruncate = Enum.TextTruncate.AtEnd
         lbl.ZIndex = 105
         lbl.Parent = list
@@ -1851,7 +1855,7 @@ end
 
 do
     local nextRows = makeVerticalStatusCard(pageLiveStatus, 1, "NEXT SPAWN", C.ACCENT_CYAN, 3)
-    local lastRows = makeVerticalStatusCard(pageLiveStatus, 2, "LAST SPAWN", C.SUCCESS, 4)
+    local lastRows = makeVerticalStatusCard(pageLiveStatus, 2, "LAST SPAWN", C.SUCCESS, 3)
 
     if RE.SpawnAnnounce and RE.SpawnAnnounce:IsA("RemoteEvent") then
         announceConn = RE.SpawnAnnounce.OnClientEvent:Connect(function(announcedValue)
@@ -1878,7 +1882,6 @@ do
 
             local t0Num = tonumber(payload.T0)
             local laneStr = tostring(payload.Lane or "-")
-            local idStr = payload.Id ~= nil and tostring(payload.Id) or "-"
             local serverClock = ReplicatedStorage and tonumber(ReplicatedStorage:GetAttribute("ServerClock"))
 
             if t0Num and serverClock and t0Num > (serverClock + 0.05) then
@@ -1897,8 +1900,6 @@ do
                 highTierSpawnState.lastName = shownN
                 highTierSpawnState.lastTier = tierN
                 highTierSpawnState.lastLane = laneStr
-                highTierSpawnState.lastId = idStr
-                highTierSpawnState.lastT0 = t0Num
                 highTierSpawnState.lastArrivalClock = os.clock()
             end
         end)
@@ -1934,36 +1935,32 @@ do
                     end
 
                     if highTierSpawnState.nextName ~= "-" then
-                        nextRows[1].Text = "Hewan : " .. highTierSpawnState.nextName
+                        nextRows[1].Text = "Hewan  : " .. highTierSpawnState.nextName
                         nextRows[2].Text = "Rarity : " .. tostring(highTierSpawnState.nextTier)
-                        nextRows[3].Text = timeRow .. " | Lane : " .. tostring(highTierSpawnState.nextLane)
+                        nextRows[3].Text = timeRow .. "  |  Lane : " .. tostring(highTierSpawnState.nextLane)
                     else
-                        nextRows[1].Text = "Hewan : Menunggu spawn > Mythic"
+                        nextRows[1].Text = "Hewan  : Menunggu spawn > Mythic"
                         nextRows[2].Text = "Rarity : -"
-                        nextRows[3].Text = "Waktu : - | Lane : -"
+                        nextRows[3].Text = "Waktu : -  |  Lane : -"
                     end
                 else
-                    nextRows[1].Text = "Hewan : Menunggu spawn > Mythic"
+                    nextRows[1].Text = "Hewan  : Menunggu spawn > Mythic"
                     nextRows[2].Text = "Rarity : -"
-                    nextRows[3].Text = "Waktu : - | Lane : -"
+                    nextRows[3].Text = "Waktu : -  |  Lane : -"
                 end
 
-                -- BARIS-BARIS LAST SPAWN (> MYTHIC)
+                -- BARIS-BARIS LAST SPAWN (> MYTHIC, TANPA HERDID & T0)
                 if highTierSpawnState.lastName ~= "-" then
                     local agoStr = highTierSpawnState.lastArrivalClock > 0
                         and string.format("%.1fs lalu", os.clock() - highTierSpawnState.lastArrivalClock) or "-"
-                    local t0Str = highTierSpawnState.lastT0
-                        and string.format("%.2f", highTierSpawnState.lastT0) or "-"
 
-                    lastRows[1].Text = "Hewan : " .. highTierSpawnState.lastName
+                    lastRows[1].Text = "Hewan  : " .. highTierSpawnState.lastName
                     lastRows[2].Text = "Rarity : " .. tostring(highTierSpawnState.lastTier)
-                    lastRows[3].Text = "Lane : " .. tostring(highTierSpawnState.lastLane) .. " | Muncul : " .. agoStr
-                    lastRows[4].Text = "HerdId : " .. tostring(highTierSpawnState.lastId) .. " | T0 : " .. t0Str
+                    lastRows[3].Text = "Lane : " .. tostring(highTierSpawnState.lastLane) .. "  |  Muncul : " .. agoStr
                 else
-                    lastRows[1].Text = "Hewan : Belum ada spawn > Mythic"
+                    lastRows[1].Text = "Hewan  : Belum ada spawn > Mythic"
                     lastRows[2].Text = "Rarity : -"
-                    lastRows[3].Text = "Lane : - | Muncul : -"
-                    lastRows[4].Text = "HerdId : - | T0 : -"
+                    lastRows[3].Text = "Lane : -  |  Muncul : -"
                 end
             end
             task.wait(0.25)
