@@ -53,7 +53,7 @@ end
 local function clampToScreen(obj, w, h)
     if not obj then return end
     pcall(function()
-        local cam = workspace.CurrentCamera
+        local cam = Workspace.CurrentCamera
         local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
         local p = obj.Position
         local x = math.clamp(p.X.Offset, 0, math.max(0, vp.X - w))
@@ -334,19 +334,19 @@ end
 -- ======================================================
 --  REMOTES & BACKGROUND STATES
 -- ======================================================
-local Remotes = ReplicatedStorage:WaitForChild("Remotes")
-local HerdShootRE = Remotes:FindFirstChild("HerdShoot")
-local ShotFxRE = Remotes:FindFirstChild("ShotFx")
-local ScopeUseRE = Remotes:FindFirstChild("ScopeUse")
-local AfkBoostRE = Remotes:FindFirstChild("AfkBoost")
-local AfkLeaveRE = Remotes:FindFirstChild("AfkLeave")
-local AfkUpgradeRE = Remotes:FindFirstChild("AfkUpgrade")
-local FarmUpgradeRE = Remotes:FindFirstChild("FarmUpgrade")
-local GunShopBuyRE = Remotes:FindFirstChild("GunShopBuy")
-local GunShopEquipRE = Remotes:FindFirstChild("GunShopEquip")
-local EggActionRE = Remotes:FindFirstChild("EggAction")
-local FreeChestRE = Remotes:FindFirstChild("FreeChestClaim")
-local OfflineEarnRE = Remotes:FindFirstChild("OfflineEarnings")
+local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
+local HerdShootRE = Remotes and Remotes:FindFirstChild("HerdShoot")
+local ShotFxRE = Remotes and Remotes:FindFirstChild("ShotFx")
+local ScopeUseRE = Remotes and Remotes:FindFirstChild("ScopeUse")
+local AfkBoostRE = Remotes and Remotes:FindFirstChild("AfkBoost")
+local AfkLeaveRE = Remotes and Remotes:FindFirstChild("AfkLeave")
+local AfkUpgradeRE = Remotes and Remotes:FindFirstChild("AfkUpgrade")
+local FarmUpgradeRE = Remotes and Remotes:FindFirstChild("FarmUpgrade")
+local GunShopBuyRE = Remotes and Remotes:FindFirstChild("GunShopBuy")
+local GunShopEquipRE = Remotes and Remotes:FindFirstChild("GunShopEquip")
+local EggActionRE = Remotes and Remotes:FindFirstChild("EggAction")
+local FreeChestRE = Remotes and Remotes:FindFirstChild("FreeChestClaim")
+local OfflineEarnRE = Remotes and Remotes:FindFirstChild("OfflineEarnings")
 
 local selectedTiers = {}
 local selectedSpecies = {}
@@ -776,7 +776,7 @@ local function getEquippedTool()
 end
 
 -- ======================================================
---  UI DESIGN (RAMHUB • SNIPE FOR ANIMALS LAYOUT)[span_1](start_span)[span_1](end_span)
+--  UI DESIGN (RAMHUB • SNIPE FOR ANIMALS LAYOUT)
 -- ======================================================
 local C = {
     BG_DARK = Color3.fromRGB(7, 10, 20),
@@ -809,7 +809,7 @@ local TIER_COLORS = {
     ["mystery"] = Color3.fromRGB(251, 146, 60),
 }
 
-local ICON_W, ICON_H = 46, 46
+local ICON_W, ICON_H = 48, 48
 local WIN_W, WIN_H = 548, 292
 
 local gui = Instance.new("ScreenGui")
@@ -923,7 +923,7 @@ icon.BorderSizePixel = 0
 icon.Image = (CONFIG.ICON_ASSET_ID > 0) and ("rbxassetid://" .. tostring(CONFIG.ICON_ASSET_ID)) or ""
 icon.ScaleType = Enum.ScaleType.Crop
 icon.Active = true
-icon.Visible = true
+icon.Visible = false
 icon.AutoButtonColor = false
 icon.ZIndex = 9999
 icon.Parent = gui
@@ -958,7 +958,7 @@ end)
 clampToScreen(icon, ICON_W, ICON_H)
 
 -- ======================================================
---  MAIN WINDOW (DARK NAVY + SIDEBAR + TOP ONLINE BAR)[span_2](start_span)[span_2](end_span)
+--  MAIN WINDOW (DARK NAVY + SIDEBAR + TOP ONLINE BAR)
 -- ======================================================
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainFrame"
@@ -968,7 +968,7 @@ mainFrame.BackgroundColor3 = C.BG_DARK
 mainFrame.BorderSizePixel = 0
 mainFrame.Active = true
 mainFrame.ClipsDescendants = true
-mainFrame.Visible = false
+mainFrame.Visible = true
 mainFrame.ZIndex = 100
 mainFrame.Parent = gui
 Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 12)
@@ -976,7 +976,7 @@ local winStroke = Instance.new("UIStroke", mainFrame)
 winStroke.Color = C.BORDER
 winStroke.Thickness = 1.2
 
--- LEFT SIDEBAR (RAMHUB • SNIPE FOR ANIMALS + TABS + PING & FPS DATA)[span_3](start_span)[span_3](end_span)
+-- LEFT SIDEBAR
 local SIDE_W = 166
 local sidebar = Instance.new("Frame")
 sidebar.Name = "Sidebar"
@@ -1004,7 +1004,7 @@ sideDividerLine.BorderSizePixel = 0
 sideDividerLine.ZIndex = 103
 sideDividerLine.Parent = sidebar
 
--- Brand Header di kiri atas sidebar[span_4](start_span)[span_4](end_span)
+-- Brand Header di kiri atas sidebar
 local brandArea = Instance.new("Frame")
 brandArea.Size = UDim2.new(1, 0, 0, 48)
 brandArea.BackgroundTransparency = 1
@@ -1080,7 +1080,7 @@ accentVerticalBar.ZIndex = 105
 accentVerticalBar.Parent = brandArea
 Instance.new("UICorner", accentVerticalBar).CornerRadius = UDim.new(1, 0)
 
--- Tab List di Sidebar[span_5](start_span)[span_5](end_span)
+-- Tab List di Sidebar
 local tabHolder = Instance.new("Frame")
 tabHolder.Size = UDim2.new(1, -16, 0, 136)
 tabHolder.Position = UDim2.fromOffset(8, 52)
@@ -1102,7 +1102,7 @@ sideSepLine.ZIndex = 103
 sideSepLine.Parent = sidebar
 
 -- ======================================================
---  PING & FPS DENGAN GAYA DATA NAIK TURUN[span_6](start_span)[span_6](end_span)
+--  PING & FPS DENGAN GAYA DATA NAIK TURUN
 -- ======================================================
 local perfBox = Instance.new("Frame")
 perfBox.Name = "PerfTelemetryBox"
@@ -1236,7 +1236,7 @@ for idx = 1, FPS_BARS do
 end
 
 -- ======================================================
---  RIGHT AREA: TOP BAR (ONLINE + TOMBOL "-") & CONTENT[span_7](start_span)[span_7](end_span)
+--  RIGHT AREA: TOP BAR (ONLINE + TOMBOL "-") & CONTENT
 -- ======================================================
 local rightArea = Instance.new("Frame")
 rightArea.Name = "RightArea"
@@ -1277,7 +1277,6 @@ topSubLbl.TextTruncate = Enum.TextTruncate.AtEnd
 topSubLbl.ZIndex = 103
 topSubLbl.Parent = topBar
 
--- Indikator "Online" hijau di kanan atas sesuai gambar[span_8](start_span)[span_8](end_span)
 local onlineDot = Instance.new("Frame")
 onlineDot.Size = UDim2.fromOffset(6, 6)
 onlineDot.Position = UDim2.new(1, -124, 0.5, -3)
@@ -1299,7 +1298,6 @@ onlineLbl.TextXAlignment = Enum.TextXAlignment.Left
 onlineLbl.ZIndex = 104
 onlineLbl.Parent = topBar
 
--- Avatar profil kecil di sebelah Online sesuai gambar[span_9](start_span)[span_9](end_span)
 local avatarBadge = Instance.new("Frame")
 avatarBadge.Size = UDim2.fromOffset(24, 24)
 avatarBadge.Position = UDim2.new(1, -64, 0.5, -12)
@@ -1348,7 +1346,7 @@ contentHost.ZIndex = 102
 contentHost.Parent = rightArea
 
 -- ======================================================
---  SIDEBAR TABS: MAIN, AUTOMATION, LIVE STATUS, MISC[span_10](start_span)[span_10](end_span)
+--  SIDEBAR TABS: MAIN, AUTOMATION, LIVE STATUS, MISC
 -- ======================================================
 local tabButtons = {}
 local tabPages = {}
@@ -1375,7 +1373,7 @@ local function createSidebarTab(key, labelText, iconGlyph, order)
     grad.Parent = btn
 
     local glyphLbl = Instance.new("TextLabel")
-    glyphLbl.Size = UDim2.fromOffset(22, 1, 0)
+    glyphLbl.Size = UDim2.new(0, 22, 1, 0)
     glyphLbl.Position = UDim2.fromOffset(7, 0)
     glyphLbl.BackgroundTransparency = 1
     glyphLbl.Text = iconGlyph
@@ -1667,7 +1665,7 @@ tabPages["main"].Visible = true
 -- ======================================================
 --  WINDOW OPEN/CLOSE ("-") & DRAG INTERACTIONS
 -- ======================================================
-local isOpen = false
+local isOpen = true
 local iconDragging = false
 local iconMoved, iconStart, iconPos = false, nil, nil
 local iconPressClock = 0
@@ -1710,8 +1708,7 @@ local function openFromIcon()
     task.delay(0.15, function() openFromClickLock = false end)
 end
 
-setWindowOpen(false)
-forceIconVisible()
+setWindowOpen(true)
 
 minBtn.MouseButton1Click:Connect(function() setWindowOpen(false) end)
 icon.MouseButton1Click:Connect(function() if not iconMoved then openFromIcon() end end)
@@ -1723,7 +1720,7 @@ local function isPointer(i)
     return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1
 end
 local function isMove(i)
-    return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement
+    return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType.MouseMovement
 end
 
 icon.InputBegan:Connect(function(i)
@@ -1803,7 +1800,7 @@ task.spawn(function()
 end)
 
 -- ======================================================
---  PING & FPS DATA TELEMETRY LOOP[span_11](start_span)[span_11](end_span)
+--  PING & FPS DATA TELEMETRY LOOP
 -- ======================================================
 local function readNetworkPingMs()
     local pingMs = nil
@@ -1905,7 +1902,7 @@ local function updateHeaderStatus(statusTxt, color)
     infoCard.Text = "Scope Range Saat Ini: " .. rangeTxt
 end
 
-runAutoSellByRarity = function()
+local function runAutoSellByRarity()
     if getSellRarityCount() == 0 then return end
     pcall(function()
         local soldCount = 0
