@@ -16,6 +16,7 @@ local CoreGui = game:GetService("CoreGui")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
+local StatsService = game:GetService("Stats")
 
 local lp = Players.LocalPlayer
 local pgui = lp:WaitForChild("PlayerGui")
@@ -349,7 +350,7 @@ local OfflineEarnRE = Remotes:FindFirstChild("OfflineEarnings")
 
 local selectedTiers = {}
 local selectedSpecies = {}
-local sellRarities = {} -- Rarity yang ditargetkan untuk Auto Sell Inventory
+local sellRarities = {}
 local autoSellRunning = false
 
 local shootRunning = false
@@ -551,7 +552,7 @@ local function leavePowerStation()
 end
 
 -- ======================================================
---  AUTO BUY & AUTO EQUIP BEST GUN (PAKAI NUMERIC GUN ID)
+--  AUTO BUY & AUTO EQUIP BEST GUN
 -- ======================================================
 local function getGunCaptionState(gunName)
     local state = ""
@@ -644,7 +645,7 @@ local function runAutoUpgradeTiki()
 end
 
 -- ======================================================
---  AUTO SELL INVENTORY BY RARITY (EggAction "Sell" + UI List)
+--  AUTO SELL INVENTORY BY RARITY
 -- ======================================================
 local function getSellRarityCount()
     local c = 0
@@ -706,74 +707,6 @@ local function extractNumericIdFromFrame(frameInstance)
         end
     end
     return nil
-end
-
-local function runAutoSellByRarity()
-    if getSellRarityCount() == 0 then return end
-    pcall(function()
-        local soldCount = 0
-        local sellGui = pgui:FindFirstChild("SellAnimals")
-        local listFrame = sellGui and sellGui:FindFirstChild("List", true)
-
-        if listFrame then
-            for _, child in ipairs(listFrame:GetChildren()) do
-                if child:IsA("GuiObject") then
-                    local nameLbl = child:FindFirstChild("Name", true)
-                    local displayName = (nameLbl and nameLbl:IsA("TextLabel") and nameLbl.Text ~= "") and nameLbl.Text or child.Name
-                    local tierKey = resolveItemRarity(displayName, child)
-
-                    if tierKey and sellRarities[tierKey] then
-                        local itemId = extractNumericIdFromFrame(child)
-                        if itemId and EggActionRE and EggActionRE:IsA("RemoteEvent") then
-                            pcall(function()
-                                EggActionRE:FireServer("Sell", itemId)
-                            end)
-                        end
-
-                        local sellBtn = child:FindFirstChild("Button2") or child:FindFirstChild("Button") or child:FindFirstChild("SELL", true)
-                        if sellBtn and sellBtn:IsA("GuiButton") and sellBtn.Visible then
-                            fireGuiButton(sellBtn)
-                        end
-
-                        local yesBtn = child:FindFirstChild("YES", true)
-                        if yesBtn and yesBtn:IsA("GuiButton") and yesBtn.Visible then
-                            fireGuiButton(yesBtn)
-                        end
-
-                        soldCount += 1
-                    end
-                end
-            end
-        end
-
-        -- Jika popup konfirmasi SellAnimalsLimitedSell / PetsLimitedSell muncul untuk rarity yang dipilih
-        for _, popName in ipairs({ "SellAnimalsLimitedSell", "PetsLimitedSell" }) do
-            local popGui = pgui:FindFirstChild(popName)
-            if popGui and popGui:IsA("ScreenGui") and popGui.Enabled then
-                local txtInfo = ""
-                for _, d in ipairs(popGui:GetDescendants()) do
-                    if d:IsA("TextLabel") then txtInfo = txtInfo .. " " .. d.Text:lower() end
-                end
-                local matchedPop = false
-                for rKey in pairs(sellRarities) do
-                    if txtInfo:find(rKey, 1, true) then
-                        matchedPop = true
-                        break
-                    end
-                end
-                if matchedPop then
-                    local confirmBtn = popGui:FindFirstChild("SELL", true)
-                    if confirmBtn and confirmBtn:IsA("GuiButton") then
-                        fireGuiButton(confirmBtn)
-                    end
-                end
-            end
-        end
-
-        if soldCount > 0 then
-            pushShotToast("Auto Sell Rarity", "Menjual " .. tostring(soldCount) .. " item sesuai filter", C.SUCCESS)
-        end
-    end)
 end
 
 local function getCurrentScopePowerText()
@@ -843,22 +776,25 @@ local function getEquippedTool()
 end
 
 -- ======================================================
---  UI DESIGN
+--  UI DESIGN (RAMHUB • SNIPE FOR ANIMALS LAYOUT)[span_1](start_span)[span_1](end_span)
 -- ======================================================
 local C = {
-    BG_WINDOW = Color3.fromRGB(16, 20, 28),
-    BG_CARD = Color3.fromRGB(26, 33, 46),
-    BG_CARD_ACTIVE = Color3.fromRGB(32, 42, 60),
-    BG_LOCKED = Color3.fromRGB(19, 23, 32),
-    BG_INPUT = Color3.fromRGB(22, 28, 40),
-    PRIMARY_BLUE = Color3.fromRGB(43, 108, 238),
-    GREEN_INDICATOR = Color3.fromRGB(52, 211, 153),
+    BG_DARK = Color3.fromRGB(7, 10, 20),
+    BG_SIDEBAR = Color3.fromRGB(11, 16, 31),
+    BG_TOPBAR = Color3.fromRGB(10, 15, 29),
+    BG_CARD = Color3.fromRGB(18, 25, 45),
+    BG_CARD_ALT = Color3.fromRGB(22, 31, 55),
+    BG_LOCKED = Color3.fromRGB(14, 19, 34),
+    BG_INPUT = Color3.fromRGB(14, 20, 36),
+    ACCENT_PURPLE = Color3.fromRGB(139, 92, 246),
+    ACCENT_CYAN = Color3.fromRGB(56, 189, 248),
+    GREEN_ONLINE = Color3.fromRGB(16, 185, 129),
     RED_BTN = Color3.fromRGB(210, 58, 48),
     TEXT = Color3.fromRGB(238, 242, 248),
-    MUTED = Color3.fromRGB(142, 154, 174),
-    LOCKED_TXT = Color3.fromRGB(98, 108, 126),
-    BORDER = Color3.fromRGB(40, 49, 66),
-    GOLD = Color3.fromRGB(255, 214, 68),
+    MUTED = Color3.fromRGB(148, 163, 184),
+    LOCKED_TXT = Color3.fromRGB(92, 104, 126),
+    BORDER = Color3.fromRGB(30, 41, 68),
+    GOLD = Color3.fromRGB(250, 204, 21),
     SUCCESS = Color3.fromRGB(74, 222, 128),
 }
 
@@ -874,7 +810,7 @@ local TIER_COLORS = {
 }
 
 local ICON_W, ICON_H = 46, 46
-local WIN_W, WIN_H = 466, 256
+local WIN_W, WIN_H = 548, 292
 
 local gui = Instance.new("ScreenGui")
 gui.Name = GUI_NAME
@@ -917,7 +853,7 @@ local function pushShotToast(titleText, subText, accentColor)
     local card = Instance.new("Frame")
     card.LayoutOrder = toastSeq
     card.Size = UDim2.new(1, 0, 0, 36)
-    card.BackgroundColor3 = C.BG_WINDOW
+    card.BackgroundColor3 = C.BG_SIDEBAR
     card.BackgroundTransparency = 0.08
     card.BorderSizePixel = 0
     card.ZIndex = 9501
@@ -925,13 +861,13 @@ local function pushShotToast(titleText, subText, accentColor)
     Instance.new("UICorner", card).CornerRadius = UDim.new(0, 7)
 
     local st = Instance.new("UIStroke", card)
-    st.Color = accentColor or C.GREEN_INDICATOR
+    st.Color = accentColor or C.GREEN_ONLINE
     st.Thickness = 1
 
     local bar = Instance.new("Frame")
     bar.Size = UDim2.new(0, 3, 1, -10)
     bar.Position = UDim2.fromOffset(5, 5)
-    bar.BackgroundColor3 = accentColor or C.GREEN_INDICATOR
+    bar.BackgroundColor3 = accentColor or C.GREEN_ONLINE
     bar.BorderSizePixel = 0
     bar.ZIndex = 9502
     bar.Parent = card
@@ -976,13 +912,13 @@ local function pushShotToast(titleText, subText, accentColor)
 end
 
 -- ======================================================
---  FLOATING ROUND ICON TOGGLE
+--  FLOATING ROUND ICON TOGGLE (SAAT WINDOW DITUTUP)
 -- ======================================================
 local icon = Instance.new("ImageButton")
 icon.Name = "RamHubCircleIcon"
 icon.Size = UDim2.fromOffset(ICON_W, ICON_H)
 icon.Position = UDim2.fromOffset(18, 155)
-icon.BackgroundColor3 = C.BG_WINDOW
+icon.BackgroundColor3 = C.BG_SIDEBAR
 icon.BorderSizePixel = 0
 icon.Image = (CONFIG.ICON_ASSET_ID > 0) and ("rbxassetid://" .. tostring(CONFIG.ICON_ASSET_ID)) or ""
 icon.ScaleType = Enum.ScaleType.Crop
@@ -993,7 +929,7 @@ icon.ZIndex = 9999
 icon.Parent = gui
 Instance.new("UICorner", icon).CornerRadius = UDim.new(1, 0)
 local iconStroke = Instance.new("UIStroke", icon)
-iconStroke.Color = C.GREEN_INDICATOR
+iconStroke.Color = C.ACCENT_PURPLE
 iconStroke.Thickness = 2
 
 local fb = Instance.new("TextLabel")
@@ -1022,145 +958,444 @@ end)
 clampToScreen(icon, ICON_W, ICON_H)
 
 -- ======================================================
---  MAIN WINDOW
+--  MAIN WINDOW (DARK NAVY + SIDEBAR + TOP ONLINE BAR)[span_2](start_span)[span_2](end_span)
 -- ======================================================
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainFrame"
 mainFrame.Size = UDim2.fromOffset(WIN_W, WIN_H)
-mainFrame.Position = UDim2.new(0.5, -math.floor(WIN_W / 2), 0.14, 0)
-mainFrame.BackgroundColor3 = C.BG_WINDOW
+mainFrame.Position = UDim2.new(0.5, -math.floor(WIN_W / 2), 0.12, 0)
+mainFrame.BackgroundColor3 = C.BG_DARK
 mainFrame.BorderSizePixel = 0
 mainFrame.Active = true
 mainFrame.ClipsDescendants = true
 mainFrame.Visible = false
 mainFrame.ZIndex = 100
 mainFrame.Parent = gui
-Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 11)
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 12)
 local winStroke = Instance.new("UIStroke", mainFrame)
 winStroke.Color = C.BORDER
 winStroke.Thickness = 1.2
 
-local header = Instance.new("Frame")
-header.Size = UDim2.new(1, 0, 0, 42)
-header.BackgroundTransparency = 1
-header.Active = true
-header.ZIndex = 101
-header.Parent = mainFrame
+-- LEFT SIDEBAR (RAMHUB • SNIPE FOR ANIMALS + TABS + PING & FPS DATA)[span_3](start_span)[span_3](end_span)
+local SIDE_W = 166
+local sidebar = Instance.new("Frame")
+sidebar.Name = "Sidebar"
+sidebar.Size = UDim2.new(0, SIDE_W, 1, 0)
+sidebar.BackgroundColor3 = C.BG_SIDEBAR
+sidebar.BorderSizePixel = 0
+sidebar.Active = true
+sidebar.ZIndex = 102
+sidebar.Parent = mainFrame
+Instance.new("UICorner", sidebar).CornerRadius = UDim.new(0, 12)
 
-local titleLbl = Instance.new("TextLabel")
-titleLbl.Size = UDim2.new(1, -54, 0, 16)
-titleLbl.Position = UDim2.fromOffset(12, 7)
-titleLbl.BackgroundTransparency = 1
-titleLbl.Active = true
-titleLbl.Text = "RAM HUB  SHOOT FOR PETS"
-titleLbl.TextColor3 = C.TEXT
-titleLbl.Font = Enum.Font.GothamBold
-titleLbl.TextSize = 11
-titleLbl.TextXAlignment = Enum.TextXAlignment.Left
-titleLbl.ZIndex = 102
-titleLbl.Parent = header
+local sideRightCover = Instance.new("Frame")
+sideRightCover.Size = UDim2.new(0, 12, 1, 0)
+sideRightCover.Position = UDim2.new(1, -12, 0, 0)
+sideRightCover.BackgroundColor3 = C.BG_SIDEBAR
+sideRightCover.BorderSizePixel = 0
+sideRightCover.ZIndex = 102
+sideRightCover.Parent = sidebar
 
-local subStatusLbl = Instance.new("TextLabel")
-subStatusLbl.Size = UDim2.new(1, -54, 0, 14)
-subStatusLbl.Position = UDim2.fromOffset(12, 23)
-subStatusLbl.BackgroundTransparency = 1
-subStatusLbl.Active = true
-subStatusLbl.Text = "Status: Ready        Kills: 0 | Range: " .. getCurrentScopePowerText()
-subStatusLbl.TextColor3 = C.MUTED
-subStatusLbl.Font = Enum.Font.GothamMedium
-subStatusLbl.TextSize = 9
-subStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
-subStatusLbl.ZIndex = 102
-subStatusLbl.Parent = header
+local sideDividerLine = Instance.new("Frame")
+sideDividerLine.Size = UDim2.new(0, 1, 1, 0)
+sideDividerLine.Position = UDim2.new(1, 0, 0, 0)
+sideDividerLine.BackgroundColor3 = C.BORDER
+sideDividerLine.BorderSizePixel = 0
+sideDividerLine.ZIndex = 103
+sideDividerLine.Parent = sidebar
 
+-- Brand Header di kiri atas sidebar[span_4](start_span)[span_4](end_span)
+local brandArea = Instance.new("Frame")
+brandArea.Size = UDim2.new(1, 0, 0, 48)
+brandArea.BackgroundTransparency = 1
+brandArea.Active = true
+brandArea.ZIndex = 103
+brandArea.Parent = sidebar
+
+local logoBox = Instance.new("Frame")
+logoBox.Size = UDim2.fromOffset(28, 28)
+logoBox.Position = UDim2.fromOffset(10, 10)
+logoBox.BackgroundColor3 = Color3.fromRGB(22, 26, 52)
+logoBox.BorderSizePixel = 0
+logoBox.ZIndex = 104
+logoBox.Parent = brandArea
+Instance.new("UICorner", logoBox).CornerRadius = UDim.new(0, 7)
+
+local logoGrad = Instance.new("UIGradient", logoBox)
+logoGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(168, 85, 247)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(56, 189, 248)),
+})
+logoGrad.Rotation = 135
+
+local logoLetter = Instance.new("TextLabel")
+logoLetter.Size = UDim2.fromScale(1, 1)
+logoLetter.BackgroundTransparency = 1
+logoLetter.Text = "R"
+logoLetter.TextColor3 = Color3.fromRGB(255, 255, 255)
+logoLetter.Font = Enum.Font.GothamBlack
+logoLetter.TextSize = 15
+logoLetter.ZIndex = 105
+logoLetter.Parent = logoBox
+
+local brandTitle = Instance.new("TextLabel")
+brandTitle.Size = UDim2.new(1, -50, 0, 15)
+brandTitle.Position = UDim2.fromOffset(43, 9)
+brandTitle.BackgroundTransparency = 1
+brandTitle.Text = "RAMHUB"
+brandTitle.TextColor3 = C.TEXT
+brandTitle.Font = Enum.Font.GothamBlack
+brandTitle.TextSize = 12
+brandTitle.TextXAlignment = Enum.TextXAlignment.Left
+brandTitle.ZIndex = 104
+brandTitle.Parent = brandArea
+
+local brandDot = Instance.new("Frame")
+brandDot.Size = UDim2.fromOffset(5, 5)
+brandDot.Position = UDim2.fromOffset(96, 14)
+brandDot.BackgroundColor3 = C.ACCENT_PURPLE
+brandDot.BorderSizePixel = 0
+brandDot.ZIndex = 105
+brandDot.Parent = brandArea
+Instance.new("UICorner", brandDot).CornerRadius = UDim.new(1, 0)
+
+local brandSub = Instance.new("TextLabel")
+brandSub.Size = UDim2.new(1, -50, 0, 12)
+brandSub.Position = UDim2.fromOffset(43, 24)
+brandSub.BackgroundTransparency = 1
+brandSub.Text = "SNIPE FOR ANIMALS"
+brandSub.TextColor3 = C.MUTED
+brandSub.Font = Enum.Font.GothamBold
+brandSub.TextSize = 7
+brandSub.TextXAlignment = Enum.TextXAlignment.Left
+brandSub.ZIndex = 104
+brandSub.Parent = brandArea
+
+local accentVerticalBar = Instance.new("Frame")
+accentVerticalBar.Size = UDim2.new(0, 2, 0, 30)
+accentVerticalBar.Position = UDim2.new(1, -4, 0, 9)
+accentVerticalBar.BackgroundColor3 = C.ACCENT_PURPLE
+accentVerticalBar.BorderSizePixel = 0
+accentVerticalBar.ZIndex = 105
+accentVerticalBar.Parent = brandArea
+Instance.new("UICorner", accentVerticalBar).CornerRadius = UDim.new(1, 0)
+
+-- Tab List di Sidebar[span_5](start_span)[span_5](end_span)
+local tabHolder = Instance.new("Frame")
+tabHolder.Size = UDim2.new(1, -16, 0, 136)
+tabHolder.Position = UDim2.fromOffset(8, 52)
+tabHolder.BackgroundTransparency = 1
+tabHolder.ZIndex = 103
+tabHolder.Parent = sidebar
+
+local sideLayout = Instance.new("UIListLayout")
+sideLayout.Padding = UDim.new(0, 5)
+sideLayout.SortOrder = Enum.SortOrder.LayoutOrder
+sideLayout.Parent = tabHolder
+
+local sideSepLine = Instance.new("Frame")
+sideSepLine.Size = UDim2.new(1, -20, 0, 1)
+sideSepLine.Position = UDim2.fromOffset(10, 193)
+sideSepLine.BackgroundColor3 = C.BORDER
+sideSepLine.BorderSizePixel = 0
+sideSepLine.ZIndex = 103
+sideSepLine.Parent = sidebar
+
+-- ======================================================
+--  PING & FPS DENGAN GAYA DATA NAIK TURUN[span_6](start_span)[span_6](end_span)
+-- ======================================================
+local perfBox = Instance.new("Frame")
+perfBox.Name = "PerfTelemetryBox"
+perfBox.Size = UDim2.new(1, -16, 0, 86)
+perfBox.Position = UDim2.fromOffset(8, 199)
+perfBox.BackgroundTransparency = 1
+perfBox.ZIndex = 103
+perfBox.Parent = sidebar
+
+local perfLeftBar = Instance.new("Frame")
+perfLeftBar.Size = UDim2.new(0, 2, 1, -8)
+perfLeftBar.Position = UDim2.fromOffset(0, 4)
+perfLeftBar.BackgroundColor3 = C.ACCENT_PURPLE
+perfLeftBar.BorderSizePixel = 0
+perfLeftBar.ZIndex = 104
+perfLeftBar.Parent = perfBox
+Instance.new("UICorner", perfLeftBar).CornerRadius = UDim.new(1, 0)
+
+local pingHeaderRow = Instance.new("Frame")
+pingHeaderRow.Size = UDim2.new(1, -8, 0, 14)
+pingHeaderRow.Position = UDim2.fromOffset(8, 2)
+pingHeaderRow.BackgroundTransparency = 1
+pingHeaderRow.ZIndex = 104
+pingHeaderRow.Parent = perfBox
+
+local pingTitleLbl = Instance.new("TextLabel")
+pingTitleLbl.Size = UDim2.new(0.45, 0, 1, 0)
+pingTitleLbl.BackgroundTransparency = 1
+pingTitleLbl.Text = "PING :"
+pingTitleLbl.TextColor3 = C.MUTED
+pingTitleLbl.Font = Enum.Font.GothamBold
+pingTitleLbl.TextSize = 9
+pingTitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+pingTitleLbl.ZIndex = 105
+pingTitleLbl.Parent = pingHeaderRow
+
+local pingValLbl = Instance.new("TextLabel")
+pingValLbl.Size = UDim2.new(0.55, 0, 1, 0)
+pingValLbl.Position = UDim2.fromScale(0.45, 0)
+pingValLbl.BackgroundTransparency = 1
+pingValLbl.Text = "-- ms"
+pingValLbl.TextColor3 = C.ACCENT_CYAN
+pingValLbl.Font = Enum.Font.GothamBold
+pingValLbl.TextSize = 9
+pingValLbl.TextXAlignment = Enum.TextXAlignment.Right
+pingValLbl.ZIndex = 105
+pingValLbl.Parent = pingHeaderRow
+
+local pingWaveTrack = Instance.new("Frame")
+pingWaveTrack.Size = UDim2.new(1, -8, 0, 20)
+pingWaveTrack.Position = UDim2.fromOffset(8, 17)
+pingWaveTrack.BackgroundColor3 = C.BG_INPUT
+pingWaveTrack.BorderSizePixel = 0
+pingWaveTrack.ZIndex = 104
+pingWaveTrack.Parent = perfBox
+Instance.new("UICorner", pingWaveTrack).CornerRadius = UDim.new(0, 4)
+local pws = Instance.new("UIStroke", pingWaveTrack)
+pws.Color = C.BORDER
+pws.Thickness = 0.8
+
+local PING_BARS = 14
+local pingBars = {}
+for idx = 1, PING_BARS do
+    local b = Instance.new("Frame")
+    b.Size = UDim2.new(1 / PING_BARS, -2, 0.3, 0)
+    b.Position = UDim2.new((idx - 1) / PING_BARS, 1, 0.7, 0)
+    b.BackgroundColor3 = C.ACCENT_CYAN
+    b.BackgroundTransparency = 0.25
+    b.BorderSizePixel = 0
+    b.ZIndex = 105
+    b.Parent = pingWaveTrack
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 2)
+    pingBars[idx] = b
+end
+
+local fpsHeaderRow = Instance.new("Frame")
+fpsHeaderRow.Size = UDim2.new(1, -8, 0, 14)
+fpsHeaderRow.Position = UDim2.fromOffset(8, 42)
+fpsHeaderRow.BackgroundTransparency = 1
+fpsHeaderRow.ZIndex = 104
+fpsHeaderRow.Parent = perfBox
+
+local fpsTitleLbl = Instance.new("TextLabel")
+fpsTitleLbl.Size = UDim2.new(0.45, 0, 1, 0)
+fpsTitleLbl.BackgroundTransparency = 1
+fpsTitleLbl.Text = "FPS :"
+fpsTitleLbl.TextColor3 = C.MUTED
+fpsTitleLbl.Font = Enum.Font.GothamBold
+fpsTitleLbl.TextSize = 9
+fpsTitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+fpsTitleLbl.ZIndex = 105
+fpsTitleLbl.Parent = fpsHeaderRow
+
+local fpsValLbl = Instance.new("TextLabel")
+fpsValLbl.Size = UDim2.new(0.55, 0, 1, 0)
+fpsValLbl.Position = UDim2.fromScale(0.45, 0)
+fpsValLbl.BackgroundTransparency = 1
+fpsValLbl.Text = "--"
+fpsValLbl.TextColor3 = C.SUCCESS
+fpsValLbl.Font = Enum.Font.GothamBold
+fpsValLbl.TextSize = 9
+fpsValLbl.TextXAlignment = Enum.TextXAlignment.Right
+fpsValLbl.ZIndex = 105
+fpsValLbl.Parent = fpsHeaderRow
+
+local fpsWaveTrack = Instance.new("Frame")
+fpsWaveTrack.Size = UDim2.new(1, -8, 0, 20)
+fpsWaveTrack.Position = UDim2.fromOffset(8, 57)
+fpsWaveTrack.BackgroundColor3 = C.BG_INPUT
+fpsWaveTrack.BorderSizePixel = 0
+fpsWaveTrack.ZIndex = 104
+fpsWaveTrack.Parent = perfBox
+Instance.new("UICorner", fpsWaveTrack).CornerRadius = UDim.new(0, 4)
+local fws = Instance.new("UIStroke", fpsWaveTrack)
+fws.Color = C.BORDER
+fws.Thickness = 0.8
+
+local FPS_BARS = 14
+local fpsBars = {}
+for idx = 1, FPS_BARS do
+    local b = Instance.new("Frame")
+    b.Size = UDim2.new(1 / FPS_BARS, -2, 0.5, 0)
+    b.Position = UDim2.new((idx - 1) / FPS_BARS, 1, 0.5, 0)
+    b.BackgroundColor3 = C.SUCCESS
+    b.BackgroundTransparency = 0.25
+    b.BorderSizePixel = 0
+    b.ZIndex = 105
+    b.Parent = fpsWaveTrack
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 2)
+    fpsBars[idx] = b
+end
+
+-- ======================================================
+--  RIGHT AREA: TOP BAR (ONLINE + TOMBOL "-") & CONTENT[span_7](start_span)[span_7](end_span)
+-- ======================================================
+local rightArea = Instance.new("Frame")
+rightArea.Name = "RightArea"
+rightArea.Size = UDim2.new(1, -SIDE_W - 1, 1, 0)
+rightArea.Position = UDim2.fromOffset(SIDE_W + 1, 0)
+rightArea.BackgroundTransparency = 1
+rightArea.ZIndex = 101
+rightArea.Parent = mainFrame
+
+local topBar = Instance.new("Frame")
+topBar.Name = "TopBar"
+topBar.Size = UDim2.new(1, 0, 0, 44)
+topBar.BackgroundColor3 = C.BG_TOPBAR
+topBar.BorderSizePixel = 0
+topBar.Active = true
+topBar.ZIndex = 102
+topBar.Parent = rightArea
+
+local topBottomLine = Instance.new("Frame")
+topBottomLine.Size = UDim2.new(1, 0, 0, 1)
+topBottomLine.Position = UDim2.new(0, 0, 1, -1)
+topBottomLine.BackgroundColor3 = C.BORDER
+topBottomLine.BorderSizePixel = 0
+topBottomLine.ZIndex = 103
+topBottomLine.Parent = topBar
+
+local topSubLbl = Instance.new("TextLabel")
+topSubLbl.Size = UDim2.new(1, -145, 1, 0)
+topSubLbl.Position = UDim2.fromOffset(12, 0)
+topSubLbl.BackgroundTransparency = 1
+topSubLbl.Active = true
+topSubLbl.Text = "Ready • Kills: 0"
+topSubLbl.TextColor3 = C.MUTED
+topSubLbl.Font = Enum.Font.GothamMedium
+topSubLbl.TextSize = 9
+topSubLbl.TextXAlignment = Enum.TextXAlignment.Left
+topSubLbl.TextTruncate = Enum.TextTruncate.AtEnd
+topSubLbl.ZIndex = 103
+topSubLbl.Parent = topBar
+
+-- Indikator "Online" hijau di kanan atas sesuai gambar[span_8](start_span)[span_8](end_span)
+local onlineDot = Instance.new("Frame")
+onlineDot.Size = UDim2.fromOffset(6, 6)
+onlineDot.Position = UDim2.new(1, -124, 0.5, -3)
+onlineDot.BackgroundColor3 = C.GREEN_ONLINE
+onlineDot.BorderSizePixel = 0
+onlineDot.ZIndex = 104
+onlineDot.Parent = topBar
+Instance.new("UICorner", onlineDot).CornerRadius = UDim.new(1, 0)
+
+local onlineLbl = Instance.new("TextLabel")
+onlineLbl.Size = UDim2.fromOffset(44, 16)
+onlineLbl.Position = UDim2.new(1, -114, 0.5, -8)
+onlineLbl.BackgroundTransparency = 1
+onlineLbl.Text = "Online"
+onlineLbl.TextColor3 = C.TEXT
+onlineLbl.Font = Enum.Font.GothamMedium
+onlineLbl.TextSize = 10
+onlineLbl.TextXAlignment = Enum.TextXAlignment.Left
+onlineLbl.ZIndex = 104
+onlineLbl.Parent = topBar
+
+-- Avatar profil kecil di sebelah Online sesuai gambar[span_9](start_span)[span_9](end_span)
+local avatarBadge = Instance.new("Frame")
+avatarBadge.Size = UDim2.fromOffset(24, 24)
+avatarBadge.Position = UDim2.new(1, -64, 0.5, -12)
+avatarBadge.BackgroundColor3 = Color3.fromRGB(36, 48, 76)
+avatarBadge.BorderSizePixel = 0
+avatarBadge.ZIndex = 104
+avatarBadge.Parent = topBar
+Instance.new("UICorner", avatarBadge).CornerRadius = UDim.new(1, 0)
+local abs = Instance.new("UIStroke", avatarBadge)
+abs.Color = C.BORDER
+abs.Thickness = 1
+
+local avatarIcon = Instance.new("TextLabel")
+avatarIcon.Size = UDim2.fromScale(1, 1)
+avatarIcon.BackgroundTransparency = 1
+avatarIcon.Text = "👤"
+avatarIcon.TextColor3 = C.TEXT
+avatarIcon.Font = Enum.Font.GothamBold
+avatarIcon.TextSize = 11
+avatarIcon.ZIndex = 105
+avatarIcon.Parent = avatarBadge
+
+-- Tombol "-" untuk buka tutup window
 local minBtn = Instance.new("TextButton")
-minBtn.Size = UDim2.fromOffset(24, 21)
-minBtn.Position = UDim2.new(1, -34, 0, 9)
+minBtn.Name = "MinimizeButton"
+minBtn.Size = UDim2.fromOffset(24, 24)
+minBtn.Position = UDim2.new(1, -34, 0.5, -12)
 minBtn.BackgroundColor3 = C.BG_CARD
 minBtn.Text = "-"
 minBtn.TextColor3 = C.TEXT
 minBtn.Font = Enum.Font.GothamBold
-minBtn.TextSize = 12
-minBtn.ZIndex = 103
-minBtn.Parent = header
+minBtn.TextSize = 14
+minBtn.ZIndex = 105
+minBtn.Parent = topBar
 Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 6)
 local mbs = Instance.new("UIStroke", minBtn)
 mbs.Color = C.BORDER
 mbs.Thickness = 1
 
-local body = Instance.new("Frame")
-body.Size = UDim2.new(1, -20, 1, -48)
-body.Position = UDim2.fromOffset(10, 42)
-body.BackgroundTransparency = 1
-body.ZIndex = 102
-body.Parent = mainFrame
-
-local sidebar = Instance.new("Frame")
-sidebar.Size = UDim2.new(0, 118, 1, 0)
-sidebar.BackgroundTransparency = 1
-sidebar.ZIndex = 102
-sidebar.Parent = body
-
-local sideLayout = Instance.new("UIListLayout")
-sideLayout.Padding = UDim.new(0, 6)
-sideLayout.SortOrder = Enum.SortOrder.LayoutOrder
-sideLayout.Parent = sidebar
-
-local sideDiv = Instance.new("Frame")
-sideDiv.Size = UDim2.new(0, 1, 1, -4)
-sideDiv.Position = UDim2.fromOffset(125, 0)
-sideDiv.BackgroundColor3 = C.BORDER
-sideDiv.BorderSizePixel = 0
-sideDiv.ZIndex = 102
-sideDiv.Parent = body
-
 local contentHost = Instance.new("Frame")
-contentHost.Size = UDim2.new(1, -132, 1, 0)
-contentHost.Position = UDim2.fromOffset(132, 0)
+contentHost.Name = "ContentHost"
+contentHost.Size = UDim2.new(1, -18, 1, -54)
+contentHost.Position = UDim2.fromOffset(9, 49)
 contentHost.BackgroundTransparency = 1
 contentHost.ZIndex = 102
-contentHost.Parent = body
+contentHost.Parent = rightArea
 
+-- ======================================================
+--  SIDEBAR TABS: MAIN, AUTOMATION, LIVE STATUS, MISC[span_10](start_span)[span_10](end_span)
+-- ======================================================
 local tabButtons = {}
-local tabIndicators = {}
 local tabPages = {}
 
-local function createSidebarTab(key, labelText, order)
+local function createSidebarTab(key, labelText, iconGlyph, order)
     local btn = Instance.new("TextButton")
     btn.Name = "Tab_" .. key
     btn.LayoutOrder = order
-    btn.Size = UDim2.new(1, 0, 0, 31)
-    btn.BackgroundColor3 = C.BG_CARD
+    btn.Size = UDim2.new(1, 0, 0, 30)
+    btn.BackgroundColor3 = C.BG_SIDEBAR
     btn.Text = ""
     btn.AutoButtonColor = false
-    btn.ZIndex = 103
-    btn.Parent = sidebar
+    btn.ZIndex = 104
+    btn.Parent = tabHolder
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
-    local st = Instance.new("UIStroke", btn)
-    st.Color = C.BORDER
-    st.Thickness = 1
+
+    local grad = Instance.new("UIGradient")
+    grad.Enabled = false
+    grad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(109, 68, 248)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(45, 178, 255)),
+    })
+    grad.Rotation = 15
+    grad.Parent = btn
+
+    local glyphLbl = Instance.new("TextLabel")
+    glyphLbl.Size = UDim2.fromOffset(22, 1, 0)
+    glyphLbl.Position = UDim2.fromOffset(7, 0)
+    glyphLbl.BackgroundTransparency = 1
+    glyphLbl.Text = iconGlyph
+    glyphLbl.TextColor3 = C.MUTED
+    glyphLbl.Font = Enum.Font.GothamBold
+    glyphLbl.TextSize = 11
+    glyphLbl.ZIndex = 105
+    glyphLbl.Parent = btn
 
     local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -16, 1, 0)
-    lbl.Position = UDim2.fromOffset(10, 0)
+    lbl.Size = UDim2.new(1, -34, 1, 0)
+    lbl.Position = UDim2.fromOffset(30, 0)
     lbl.BackgroundTransparency = 1
     lbl.Text = labelText
     lbl.TextColor3 = C.MUTED
     lbl.Font = Enum.Font.GothamMedium
     lbl.TextSize = 10
     lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.ZIndex = 104
+    lbl.ZIndex = 105
     lbl.Parent = btn
-
-    local indicator = Instance.new("Frame")
-    indicator.Size = UDim2.new(0, 3, 0, 16)
-    indicator.Position = UDim2.new(1, -6, 0.5, -8)
-    indicator.BackgroundColor3 = C.GREEN_INDICATOR
-    indicator.BorderSizePixel = 0
-    indicator.Visible = false
-    indicator.ZIndex = 105
-    indicator.Parent = btn
-    Instance.new("UICorner", indicator).CornerRadius = UDim.new(1, 0)
 
     local page = Instance.new("ScrollingFrame")
     page.Name = "Page_" .. key
@@ -1168,7 +1403,7 @@ local function createSidebarTab(key, labelText, order)
     page.BackgroundTransparency = 1
     page.BorderSizePixel = 0
     page.ScrollBarThickness = 2
-    page.ScrollBarImageColor3 = C.PRIMARY_BLUE
+    page.ScrollBarImageColor3 = C.ACCENT_PURPLE
     page.CanvasSize = UDim2.new(0, 0, 0, 0)
     page.AutomaticCanvasSize = Enum.AutomaticSize.Y
     page.Visible = false
@@ -1185,17 +1420,17 @@ local function createSidebarTab(key, labelText, order)
     pagePad.PaddingBottom = UDim.new(0, 4)
     pagePad.Parent = page
 
-    tabButtons[key] = { btn = btn, lbl = lbl, stroke = st }
-    tabIndicators[key] = indicator
+    tabButtons[key] = { btn = btn, lbl = lbl, glyph = glyphLbl, grad = grad }
     tabPages[key] = page
 
     btn.MouseButton1Click:Connect(function()
         for k, info in pairs(tabButtons) do
             local isAct = (k == key)
-            info.btn.BackgroundColor3 = isAct and C.BG_CARD_ACTIVE or C.BG_CARD
-            info.lbl.TextColor3 = isAct and C.TEXT or C.MUTED
+            info.grad.Enabled = isAct
+            info.btn.BackgroundColor3 = isAct and Color3.fromRGB(255, 255, 255) or C.BG_SIDEBAR
+            info.lbl.TextColor3 = isAct and Color3.fromRGB(255, 255, 255) or C.MUTED
             info.lbl.Font = isAct and Enum.Font.GothamBold or Enum.Font.GothamMedium
-            tabIndicators[k].Visible = isAct
+            info.glyph.TextColor3 = isAct and Color3.fromRGB(255, 255, 255) or C.MUTED
             tabPages[k].Visible = isAct
         end
     end)
@@ -1203,10 +1438,10 @@ local function createSidebarTab(key, labelText, order)
     return page
 end
 
-local pageMain = createSidebarTab("main", "main", 1)
-local pageTarget = createSidebarTab("target", "target & rarity", 2)
-local pageAuto = createSidebarTab("automation", "automation", 3)
-local pageMisc = createSidebarTab("misc", "bonus & info", 4)
+local pageMain = createSidebarTab("main", "Main", "⌂", 1)
+local pageAuto = createSidebarTab("automation", "Automation", "⚙", 2)
+local pageLiveStatus = createSidebarTab("livestatus", "Live Status", "〰", 3) -- Dikosongkan dulu untuk sementara
+local pageMisc = createSidebarTab("misc", "Misc", "❖", 4)
 
 local function createActionCardButton(parent, order, text, bgColor, textColor)
     local b = Instance.new("TextButton")
@@ -1220,7 +1455,7 @@ local function createActionCardButton(parent, order, text, bgColor, textColor)
     b.AutoButtonColor = true
     b.ZIndex = 104
     b.Parent = parent
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
     local s = Instance.new("UIStroke", b)
     s.Color = C.BORDER
     s.Thickness = 1
@@ -1228,25 +1463,52 @@ local function createActionCardButton(parent, order, text, bgColor, textColor)
 end
 
 -- ======================================================
---  ISI TAB 1: MAIN
+--  TAB 1: MAIN (AUTO SHOOT + BEST INCOME + TARGET & RARITY)
 -- ======================================================
-local startShootBtn = createActionCardButton(pageMain, 1, "Start Auto Shoot", C.PRIMARY_BLUE, Color3.fromRGB(255, 255, 255))
-local bestIncomeBtn = createActionCardButton(pageMain, 2, "Auto Shot Best (Top Income): ON", C.BG_CARD, C.GOLD)
+local mainTopRow = Instance.new("Frame")
+mainTopRow.LayoutOrder = 1
+mainTopRow.Size = UDim2.new(1, 0, 0, 29)
+mainTopRow.BackgroundTransparency = 1
+mainTopRow.ZIndex = 104
+mainTopRow.Parent = pageMain
 
--- ======================================================
---  ISI TAB 2: TARGET & RARITY
--- ======================================================
-local rarityDropBtn = createActionCardButton(pageTarget, 1, "  ▼ Rarity: All Unlocked Rarity", C.BG_CARD, C.TEXT)
+local startShootBtn = Instance.new("TextButton")
+startShootBtn.Size = UDim2.new(0.5, -3, 1, 0)
+startShootBtn.BackgroundColor3 = Color3.fromRGB(79, 70, 229)
+startShootBtn.Text = "Start Auto Shoot"
+startShootBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+startShootBtn.Font = Enum.Font.GothamBold
+startShootBtn.TextSize = 10
+startShootBtn.ZIndex = 105
+startShootBtn.Parent = mainTopRow
+Instance.new("UICorner", startShootBtn).CornerRadius = UDim.new(0, 7)
+
+local bestIncomeBtn = Instance.new("TextButton")
+bestIncomeBtn.Size = UDim2.new(0.5, -3, 1, 0)
+bestIncomeBtn.Position = UDim2.new(0.5, 3, 0, 0)
+bestIncomeBtn.BackgroundColor3 = C.BG_CARD
+bestIncomeBtn.Text = "Top Income: ON"
+bestIncomeBtn.TextColor3 = C.GOLD
+bestIncomeBtn.Font = Enum.Font.GothamBold
+bestIncomeBtn.TextSize = 10
+bestIncomeBtn.ZIndex = 105
+bestIncomeBtn.Parent = mainTopRow
+Instance.new("UICorner", bestIncomeBtn).CornerRadius = UDim.new(0, 7)
+local bibStroke = Instance.new("UIStroke", bestIncomeBtn)
+bibStroke.Color = C.BORDER
+bibStroke.Thickness = 1
+
+local rarityDropBtn = createActionCardButton(pageMain, 2, "  ▼ Rarity: All Unlocked Rarity", C.BG_CARD, C.TEXT)
 rarityDropBtn.TextXAlignment = Enum.TextXAlignment.Left
 
 local rarityPanel = Instance.new("Frame")
-rarityPanel.LayoutOrder = 2
+rarityPanel.LayoutOrder = 3
 rarityPanel.Size = UDim2.new(1, 0, 0, 56)
 rarityPanel.BackgroundColor3 = C.BG_INPUT
 rarityPanel.Visible = false
 rarityPanel.ZIndex = 104
-rarityPanel.Parent = pageTarget
-Instance.new("UICorner", rarityPanel).CornerRadius = UDim.new(0, 6)
+rarityPanel.Parent = pageMain
+Instance.new("UICorner", rarityPanel).CornerRadius = UDim.new(0, 7)
 local rps = Instance.new("UIStroke", rarityPanel)
 rps.Color = C.BORDER
 rps.Thickness = 1
@@ -1263,14 +1525,14 @@ rarityGridPad.PaddingRight = UDim.new(0, 5)
 rarityGridPad.Parent = rarityPanel
 
 local searchRow = Instance.new("Frame")
-searchRow.LayoutOrder = 3
+searchRow.LayoutOrder = 4
 searchRow.Size = UDim2.new(1, 0, 0, 26)
 searchRow.BackgroundTransparency = 1
 searchRow.ZIndex = 104
-searchRow.Parent = pageTarget
+searchRow.Parent = pageMain
 
 local searchInput = Instance.new("TextBox")
-searchInput.Size = UDim2.new(0.56, -3, 1, 0)
+searchInput.Size = UDim2.new(0.58, -3, 1, 0)
 searchInput.BackgroundColor3 = C.BG_CARD
 searchInput.Text = ""
 searchInput.PlaceholderText = "Cari hewan..."
@@ -1287,9 +1549,9 @@ sis.Color = C.BORDER
 sis.Thickness = 1
 
 local syncBtn = Instance.new("TextButton")
-syncBtn.Size = UDim2.new(0.22, -2, 1, 0)
-syncBtn.Position = UDim2.new(0.56, 2, 0, 0)
-syncBtn.BackgroundColor3 = C.PRIMARY_BLUE
+syncBtn.Size = UDim2.new(0.21, -2, 1, 0)
+syncBtn.Position = UDim2.new(0.58, 2, 0, 0)
+syncBtn.BackgroundColor3 = Color3.fromRGB(79, 70, 229)
 syncBtn.Text = "Sync"
 syncBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 syncBtn.Font = Enum.Font.GothamBold
@@ -1299,8 +1561,8 @@ syncBtn.Parent = searchRow
 Instance.new("UICorner", syncBtn).CornerRadius = UDim.new(0, 6)
 
 local clearSelBtn = Instance.new("TextButton")
-clearSelBtn.Size = UDim2.new(0.22, 0, 1, 0)
-clearSelBtn.Position = UDim2.new(0.78, 0, 0, 0)
+clearSelBtn.Size = UDim2.new(0.21, 0, 1, 0)
+clearSelBtn.Position = UDim2.new(0.79, 0, 0, 0)
 clearSelBtn.BackgroundColor3 = C.BG_CARD
 clearSelBtn.Text = "Reset"
 clearSelBtn.TextColor3 = C.TEXT
@@ -1314,12 +1576,12 @@ csbs.Color = C.BORDER
 csbs.Thickness = 1
 
 local speciesListBox = Instance.new("Frame")
-speciesListBox.LayoutOrder = 4
-speciesListBox.Size = UDim2.new(1, 0, 0, 102)
+speciesListBox.LayoutOrder = 5
+speciesListBox.Size = UDim2.new(1, 0, 0, 96)
 speciesListBox.BackgroundColor3 = C.BG_INPUT
 speciesListBox.ZIndex = 104
-speciesListBox.Parent = pageTarget
-Instance.new("UICorner", speciesListBox).CornerRadius = UDim.new(0, 6)
+speciesListBox.Parent = pageMain
+Instance.new("UICorner", speciesListBox).CornerRadius = UDim.new(0, 7)
 local slbs = Instance.new("UIStroke", speciesListBox)
 slbs.Color = C.BORDER
 slbs.Thickness = 1
@@ -1329,7 +1591,7 @@ speciesScroll.Size = UDim2.fromScale(1, 1)
 speciesScroll.BackgroundTransparency = 1
 speciesScroll.BorderSizePixel = 0
 speciesScroll.ScrollBarThickness = 2
-speciesScroll.ScrollBarImageColor3 = C.PRIMARY_BLUE
+speciesScroll.ScrollBarImageColor3 = C.ACCENT_PURPLE
 speciesScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
 speciesScroll.ZIndex = 105
 speciesScroll.Parent = speciesListBox
@@ -1347,7 +1609,7 @@ speciesPad.PaddingRight = UDim.new(0, 5)
 speciesPad.Parent = speciesScroll
 
 -- ======================================================
---  ISI TAB 3: AUTOMATION (TERMASUK AUTO SELL BY RARITY)
+--  TAB 2: AUTOMATION
 -- ======================================================
 local autoPowerBtn = createActionCardButton(pageAuto, 1, "Auto Power: OFF", C.BG_CARD, C.GOLD)
 local autoBuyGunBtn = createActionCardButton(pageAuto, 2, "Auto Buy Best Gun: OFF", C.BG_CARD, C.TEXT)
@@ -1365,7 +1627,7 @@ sellRarityPanel.BackgroundColor3 = C.BG_INPUT
 sellRarityPanel.Visible = false
 sellRarityPanel.ZIndex = 104
 sellRarityPanel.Parent = pageAuto
-Instance.new("UICorner", sellRarityPanel).CornerRadius = UDim.new(0, 6)
+Instance.new("UICorner", sellRarityPanel).CornerRadius = UDim.new(0, 7)
 local srps = Instance.new("UIStroke", sellRarityPanel)
 srps.Color = C.BORDER
 srps.Thickness = 1
@@ -1382,22 +1644,28 @@ sellRarityPad.PaddingRight = UDim.new(0, 5)
 sellRarityPad.Parent = sellRarityPanel
 
 -- ======================================================
---  ISI TAB 4: BONUS & INFO
+--  TAB 3: LIVE STATUS (DIKOSONGKAN DULU UNTUK SEMENTARA)
 -- ======================================================
-local claimBonusBtn = createActionCardButton(pageMisc, 1, "Claim Free Chest & Offline Bonus", C.PRIMARY_BLUE, Color3.fromRGB(255, 255, 255))
+-- (Sengaja dikosongkan sesuai permintaan)
+
+-- ======================================================
+--  TAB 4: MISC
+-- ======================================================
+local claimBonusBtn = createActionCardButton(pageMisc, 1, "Claim Free Chest & Offline Bonus", Color3.fromRGB(79, 70, 229), Color3.fromRGB(255, 255, 255))
 local fxToggleBtn = createActionCardButton(pageMisc, 2, "Visual Peluru (Shot FX): ON", C.BG_CARD, C.SUCCESS)
 local infoCard = createActionCardButton(pageMisc, 3, "Scope Range Saat Ini: " .. getCurrentScopePowerText(), C.BG_CARD, C.GOLD)
 infoCard.Active = false
 
 -- Aktifkan Tab "main" pertama kali
-tabButtons["main"].btn.BackgroundColor3 = C.BG_CARD_ACTIVE
-tabButtons["main"].lbl.TextColor3 = C.TEXT
+tabButtons["main"].grad.Enabled = true
+tabButtons["main"].btn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+tabButtons["main"].lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
 tabButtons["main"].lbl.Font = Enum.Font.GothamBold
-tabIndicators["main"].Visible = true
+tabButtons["main"].glyph.TextColor3 = Color3.fromRGB(255, 255, 255)
 tabPages["main"].Visible = true
 
 -- ======================================================
---  ICON TOGGLE & WINDOW DRAG INTERACTIONS
+--  WINDOW OPEN/CLOSE ("-") & DRAG INTERACTIONS
 -- ======================================================
 local isOpen = false
 local iconDragging = false
@@ -1477,9 +1745,11 @@ local function beginWinDrag(i)
     end
 end
 
-header.InputBegan:Connect(beginWinDrag)
-titleLbl.InputBegan:Connect(beginWinDrag)
-subStatusLbl.InputBegan:Connect(beginWinDrag)
+topBar.InputBegan:Connect(beginWinDrag)
+topSubLbl.InputBegan:Connect(beginWinDrag)
+brandArea.InputBegan:Connect(beginWinDrag)
+brandTitle.InputBegan:Connect(beginWinDrag)
+brandSub.InputBegan:Connect(beginWinDrag)
 
 UserInputService.InputChanged:Connect(function(i)
     if not isMove(i) then return end
@@ -1533,13 +1803,173 @@ task.spawn(function()
 end)
 
 -- ======================================================
---  SCANNER (PRIORITAS TOP INCOME / SPEED PENGUMPULAN)
+--  PING & FPS DATA TELEMETRY LOOP[span_11](start_span)[span_11](end_span)
+-- ======================================================
+local function readNetworkPingMs()
+    local pingMs = nil
+    pcall(function()
+        local net = StatsService and StatsService:FindFirstChild("Network")
+        local item = net and net:FindFirstChild("ServerPing")
+        if item and item:IsA("StatsItem") then
+            pingMs = tonumber(item:GetValue())
+        end
+    end)
+    if not pingMs or pingMs <= 0 then
+        pcall(function()
+            pingMs = tonumber(lp:GetNetworkPing() * 1000)
+        end)
+    end
+    return math.clamp(math.floor((pingMs or 42) + 0.5), 1, 999)
+end
+
+local pingHistory = {}
+local fpsHistory = {}
+for i = 1, PING_BARS do pingHistory[i] = 0.25 end
+for i = 1, FPS_BARS do fpsHistory[i] = 0.65 end
+
+local frameAccum = 0
+local frameCounter = 0
+local lastTelemetryTick = os.clock()
+
+local telemetryConn = RunService.RenderStepped:Connect(function(dt)
+    if not gui or not gui.Parent then return end
+    frameAccum += dt
+    frameCounter += 1
+
+    local now = os.clock()
+    if (now - lastTelemetryTick) >= 0.28 then
+        local measuredFps = frameCounter / math.max(0.05, frameAccum)
+        frameAccum = 0
+        frameCounter = 0
+        lastTelemetryTick = now
+
+        local fpsInt = math.clamp(math.floor(measuredFps + 0.5), 1, 240)
+        local pingInt = readNetworkPingMs()
+
+        local pingNorm = math.clamp(pingInt / 220, 0.12, 1.0)
+        local fpsNorm = math.clamp(fpsInt / 120, 0.12, 1.0)
+
+        table.remove(pingHistory, 1)
+        table.insert(pingHistory, pingNorm)
+
+        table.remove(fpsHistory, 1)
+        table.insert(fpsHistory, fpsNorm)
+
+        pingValLbl.Text = tostring(pingInt) .. " ms"
+        if pingInt <= 90 then
+            pingValLbl.TextColor3 = C.ACCENT_CYAN
+        elseif pingInt <= 170 then
+            pingValLbl.TextColor3 = C.GOLD
+        else
+            pingValLbl.TextColor3 = Color3.fromRGB(248, 113, 113)
+        end
+
+        fpsValLbl.Text = tostring(fpsInt)
+        if fpsInt >= 50 then
+            fpsValLbl.TextColor3 = C.SUCCESS
+        elseif fpsInt >= 28 then
+            fpsValLbl.TextColor3 = C.GOLD
+        else
+            fpsValLbl.TextColor3 = Color3.fromRGB(248, 113, 113)
+        end
+
+        for i = 1, PING_BARS do
+            local hScale = math.clamp(pingHistory[i] or 0.2, 0.12, 1.0)
+            local bar = pingBars[i]
+            if bar then
+                bar.Size = UDim2.new(1 / PING_BARS, -2, hScale, 0)
+                bar.Position = UDim2.new((i - 1) / PING_BARS, 1, 1 - hScale, 0)
+                bar.BackgroundColor3 = (i == PING_BARS) and Color3.fromRGB(168, 85, 247) or C.ACCENT_CYAN
+            end
+        end
+
+        for i = 1, FPS_BARS do
+            local hScale = math.clamp(fpsHistory[i] or 0.5, 0.12, 1.0)
+            local bar = fpsBars[i]
+            if bar then
+                bar.Size = UDim2.new(1 / FPS_BARS, -2, hScale, 0)
+                bar.Position = UDim2.new((i - 1) / FPS_BARS, 1, 1 - hScale, 0)
+                bar.BackgroundColor3 = (i == FPS_BARS) and C.ACCENT_CYAN or C.SUCCESS
+            end
+        end
+    end
+end)
+
+-- ======================================================
+--  SCANNER & AUTO SELL IMPLEMENTATION
 -- ======================================================
 local function updateHeaderStatus(statusTxt, color)
     local rangeTxt = getCurrentScopePowerText()
-    subStatusLbl.TextColor3 = color or C.MUTED
-    subStatusLbl.Text = string.format("Status: %s        Kills: %d | Range: %s", statusTxt, totalKills, rangeTxt)
+    topSubLbl.TextColor3 = color or C.MUTED
+    topSubLbl.Text = string.format("%s • Kills: %d • %s", statusTxt, totalKills, rangeTxt)
     infoCard.Text = "Scope Range Saat Ini: " .. rangeTxt
+end
+
+runAutoSellByRarity = function()
+    if getSellRarityCount() == 0 then return end
+    pcall(function()
+        local soldCount = 0
+        local sellGui = pgui:FindFirstChild("SellAnimals")
+        local listFrame = sellGui and sellGui:FindFirstChild("List", true)
+
+        if listFrame then
+            for _, child in ipairs(listFrame:GetChildren()) do
+                if child:IsA("GuiObject") then
+                    local nameLbl = child:FindFirstChild("Name", true)
+                    local displayName = (nameLbl and nameLbl:IsA("TextLabel") and nameLbl.Text ~= "") and nameLbl.Text or child.Name
+                    local tierKey = resolveItemRarity(displayName, child)
+
+                    if tierKey and sellRarities[tierKey] then
+                        local itemId = extractNumericIdFromFrame(child)
+                        if itemId and EggActionRE and EggActionRE:IsA("RemoteEvent") then
+                            pcall(function()
+                                EggActionRE:FireServer("Sell", itemId)
+                            end)
+                        end
+
+                        local sellBtn = child:FindFirstChild("Button2") or child:FindFirstChild("Button") or child:FindFirstChild("SELL", true)
+                        if sellBtn and sellBtn:IsA("GuiButton") and sellBtn.Visible then
+                            fireGuiButton(sellBtn)
+                        end
+
+                        local yesBtn = child:FindFirstChild("YES", true)
+                        if yesBtn and yesBtn:IsA("GuiButton") and yesBtn.Visible then
+                            fireGuiButton(yesBtn)
+                        end
+
+                        soldCount += 1
+                    end
+                end
+            end
+        end
+
+        for _, popName in ipairs({ "SellAnimalsLimitedSell", "PetsLimitedSell" }) do
+            local popGui = pgui:FindFirstChild(popName)
+            if popGui and popGui:IsA("ScreenGui") and popGui.Enabled then
+                local txtInfo = ""
+                for _, d in ipairs(popGui:GetDescendants()) do
+                    if d:IsA("TextLabel") then txtInfo = txtInfo .. " " .. d.Text:lower() end
+                end
+                local matchedPop = false
+                for rKey in pairs(sellRarities) do
+                    if txtInfo:find(rKey, 1, true) then
+                        matchedPop = true
+                        break
+                    end
+                end
+                if matchedPop then
+                    local confirmBtn = popGui:FindFirstChild("SELL", true)
+                    if confirmBtn and confirmBtn:IsA("GuiButton") then
+                        fireGuiButton(confirmBtn)
+                    end
+                end
+            end
+        end
+
+        if soldCount > 0 then
+            pushShotToast("Auto Sell Rarity", "Menjual " .. tostring(soldCount) .. " item sesuai filter", C.SUCCESS)
+        end
+    end)
 end
 
 local function scanLiveHerdView()
@@ -1655,7 +2085,7 @@ renderRarityChips = function()
     end
 
     local allBtn = Instance.new("TextButton")
-    allBtn.BackgroundColor3 = allSelected and C.PRIMARY_BLUE or C.BG_CARD
+    allBtn.BackgroundColor3 = allSelected and Color3.fromRGB(79, 70, 229) or C.BG_CARD
     allBtn.Text = "All Unlocked"
     allBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
     allBtn.Font = Enum.Font.GothamBold
@@ -2040,14 +2470,14 @@ startShootBtn.MouseButton1Click:Connect(function()
         totalShots = 0
         shotTargetIds = {}
         startShootBtn.Text = "Start Auto Shoot"
-        startShootBtn.BackgroundColor3 = C.PRIMARY_BLUE
+        startShootBtn.BackgroundColor3 = Color3.fromRGB(79, 70, 229)
         updateHeaderStatus("Stopped", C.MUTED)
     end
 end)
 
 bestIncomeBtn.MouseButton1Click:Connect(function()
     autoShotBestEnabled = not autoShotBestEnabled
-    bestIncomeBtn.Text = "Auto Shot Best (Top Income): " .. (autoShotBestEnabled and "ON" or "OFF")
+    bestIncomeBtn.Text = "Top Income: " .. (autoShotBestEnabled and "ON" or "OFF")
     bestIncomeBtn.TextColor3 = autoShotBestEnabled and C.GOLD or C.MUTED
     renderAnimalList()
 end)
@@ -2156,6 +2586,7 @@ for _, tbl in ipairs({ gEnv, _G }) do
             autoSellRunning = false
             currentLockedTarget = nil
             if aimRenderConn then pcall(function() aimRenderConn:Disconnect() end) end
+            if telemetryConn then pcall(function() telemetryConn:Disconnect() end) end
             pcall(function() if gui then gui:Destroy() end end)
         end
     end
