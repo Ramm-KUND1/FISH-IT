@@ -12,15 +12,31 @@ local CONFIG = {
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
-local CoreGui = game:GetService("CoreGui")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
-local StatsService = game:GetService("Stats")
 
-local lp = Players.LocalPlayer
-local pgui = lp:WaitForChild("PlayerGui")
-local gEnv = (type(getgenv) == "function" and getgenv()) or nil
+local CoreGui = nil
+pcall(function() CoreGui = game:GetService("CoreGui") end)
+
+local StatsService = nil
+pcall(function() StatsService = game:GetService("Stats") end)
+
+local lp = Players and Players.LocalPlayer
+if not lp then return end
+
+local pgui = lp:FindFirstChildOfClass("PlayerGui") or lp:FindFirstChild("PlayerGui")
+if not pgui then
+    pcall(function() pgui = lp:WaitForChild("PlayerGui", 5) end)
+end
+if not pgui then return end
+
+local gEnv = nil
+pcall(function()
+    if type(getgenv) == "function" then
+        gEnv = getgenv()
+    end
+end)
 
 local GUI_NAME = "ShootForPetsSidebarHubUI"
 
@@ -35,17 +51,23 @@ for _, tbl in ipairs({ gEnv, _G }) do
 end
 
 for _, name in ipairs({ GUI_NAME, "ShootForPetsHubUI", "UniversalMapProbeUI" }) do
-    if CoreGui:FindFirstChild(name) then
-        pcall(function() CoreGui[name]:Destroy() end)
+    if CoreGui then
+        pcall(function()
+            local old = CoreGui:FindFirstChild(name)
+            if old then old:Destroy() end
+        end)
     end
-    if pgui and pgui:FindFirstChild(name) then
-        pcall(function() pgui[name]:Destroy() end)
-    end
+    pcall(function()
+        local old = pgui:FindFirstChild(name)
+        if old then old:Destroy() end
+    end)
 end
 
 local function putGui(screenGui)
-    local ok1 = pcall(function() screenGui.Parent = CoreGui end)
-    if ok1 and screenGui.Parent == CoreGui then return true end
+    if CoreGui then
+        local ok1 = pcall(function() screenGui.Parent = CoreGui end)
+        if ok1 and screenGui.Parent == CoreGui then return true end
+    end
     local ok2 = pcall(function() screenGui.Parent = pgui end)
     return ok2 and screenGui.Parent == pgui
 end
@@ -54,7 +76,7 @@ local function clampToScreen(obj, w, h)
     if not obj then return end
     pcall(function()
         local cam = Workspace.CurrentCamera
-        local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+        local vp = (cam and cam.ViewportSize) or Vector2.new(800, 600)
         local p = obj.Position
         local x = math.clamp(p.X.Offset, 0, math.max(0, vp.X - w))
         local y = math.clamp(p.Y.Offset, 0, math.max(0, vp.Y - h))
@@ -64,9 +86,15 @@ end
 
 local function fireGuiButton(btn)
     if not btn or not btn:IsA("GuiButton") then return false end
-    if type(firesignal) == "function" then
-        pcall(firesignal, btn.Activated)
-        pcall(firesignal, btn.MouseButton1Click)
+    local fs = nil
+    pcall(function()
+        if type(firesignal) == "function" then
+            fs = firesignal
+        end
+    end)
+    if fs then
+        pcall(fs, btn.Activated)
+        pcall(fs, btn.MouseButton1Click)
         return true
     end
     return false
@@ -80,6 +108,15 @@ local function formatShortNumber(n)
     if n >= 1e3 then return string.format("%.1fK", n / 1e3) end
     if n > 0 then return tostring(math.floor(n)) end
     return ""
+end
+
+local function safeRequire(mod)
+    if not mod or not mod:IsA("ModuleScript") then return nil end
+    local ok, res = pcall(require, mod)
+    if ok and type(res) == "table" then
+        return res
+    end
+    return nil
 end
 
 -- ======================================================
@@ -107,32 +144,12 @@ local GunShopMod = nil
 local PetsMod = nil
 local GunCatalog = {}
 
-pcall(function()
-    local shared = ReplicatedStorage:FindFirstChild("Shared")
-    local sr = shared and shared:FindFirstChild("ScopeReach")
-    if sr and sr:IsA("ModuleScript") then
-        local ok, mod = pcall(require, sr)
-        if ok and type(mod) == "table" then
-            ScopeReachMod = mod
-        end
-    end
-
-    local gs = shared and shared:FindFirstChild("GunShop")
-    if gs and gs:IsA("ModuleScript") then
-        local ok, mod = pcall(require, gs)
-        if ok and type(mod) == "table" then
-            GunShopMod = mod
-        end
-    end
-
-    local pm = shared and shared:FindFirstChild("Pets")
-    if pm and pm:IsA("ModuleScript") then
-        local ok, mod = pcall(require, pm)
-        if ok and type(mod) == "table" then
-            PetsMod = mod
-        end
-    end
-end)
+local sharedFolder = ReplicatedStorage and ReplicatedStorage:FindFirstChild("Shared")
+if sharedFolder then
+    ScopeReachMod = safeRequire(sharedFolder:FindFirstChild("ScopeReach"))
+    GunShopMod = safeRequire(sharedFolder:FindFirstChild("GunShop"))
+    PetsMod = safeRequire(sharedFolder:FindFirstChild("Pets"))
+end
 
 local function buildGunCatalog()
     GunCatalog = {}
@@ -197,45 +214,41 @@ end
 
 local function buildCreatureDatabase()
     local seenTier = {}
-    pcall(function()
-        local shared = ReplicatedStorage:FindFirstChild("Shared")
-        local creatures = shared and shared:FindFirstChild("Creatures")
+    if sharedFolder then
+        local creatures = sharedFolder:FindFirstChild("Creatures")
         local dataFolder = creatures and creatures:FindFirstChild("Data")
-        local indexMod = dataFolder and dataFolder:FindFirstChild("Index")
-        if indexMod and indexMod:IsA("ModuleScript") then
-            local ok, list = pcall(require, indexMod)
-            if ok and type(list) == "table" then
-                for idx, entry in pairs(list) do
-                    if type(entry) == "table" and entry.name then
-                        local idxNum = tonumber(idx) or 0
-                        local rawName = tostring(entry.name)
-                        local shownName = tostring(entry.shown or rawName)
-                        local tierName = tostring(entry.tier or "Common")
-                        local rank = TIER_RANK[tierName:lower()] or (idxNum > 0 and math.floor(idxNum / 5) + 1 or 1)
-                        local incomeVal, hasRealIncome = extractCreatureIncome(entry, idxNum, rank)
+        local list = safeRequire(dataFolder and dataFolder:FindFirstChild("Index"))
+        if type(list) == "table" then
+            for idx, entry in pairs(list) do
+                if type(entry) == "table" and entry.name then
+                    local idxNum = tonumber(idx) or 0
+                    local rawName = tostring(entry.name)
+                    local shownName = tostring(entry.shown or rawName)
+                    local tierName = tostring(entry.tier or "Common")
+                    local rank = TIER_RANK[tierName:lower()] or (idxNum > 0 and math.floor(idxNum / 5) + 1 or 1)
+                    local incomeVal, hasRealIncome = extractCreatureIncome(entry, idxNum, rank)
 
-                        local info = {
-                            name = rawName,
-                            shown = shownName,
-                            tier = tierName,
-                            rank = rank,
-                            stage = tostring(entry.stage or ""),
-                            income = incomeVal,
-                            hasRealIncome = hasRealIncome,
-                            indexOrder = idxNum,
-                        }
-                        CreatureDB[rawName:lower()] = info
-                        CreatureDB[shownName:lower()] = info
-                        table.insert(CreatureEntries, info)
-                        if not seenTier[tierName] then
-                            seenTier[tierName] = true
-                            table.insert(AvailableTiers, tierName)
-                        end
+                    local info = {
+                        name = rawName,
+                        shown = shownName,
+                        tier = tierName,
+                        rank = rank,
+                        stage = tostring(entry.stage or ""),
+                        income = incomeVal,
+                        hasRealIncome = hasRealIncome,
+                        indexOrder = idxNum,
+                    }
+                    CreatureDB[rawName:lower()] = info
+                    CreatureDB[shownName:lower()] = info
+                    table.insert(CreatureEntries, info)
+                    if not seenTier[tierName] then
+                        seenTier[tierName] = true
+                        table.insert(AvailableTiers, tierName)
                     end
                 end
             end
         end
-    end)
+    end
 
     if #AvailableTiers == 0 then
         AvailableTiers = { "Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythic", "Secret" }
@@ -258,8 +271,8 @@ local function getCreatureMeta(modelName, modelInstance)
     local attrIncome = nil
     if modelInstance then
         for _, attrName in ipairs({ "Income", "Rate", "Cash", "Coins", "Value", "Earnings", "Multiplier" }) do
-            local av = tonumber(modelInstance:GetAttribute(attrName))
-            if av and av > 0 then
+            local okA, av = pcall(function() return tonumber(modelInstance:GetAttribute(attrName)) end)
+            if okA and av and av > 0 then
                 attrIncome = av
                 break
             end
@@ -311,7 +324,9 @@ local function getUnlockedTiersMap()
     local hv = Workspace:FindFirstChild("HerdView")
     if hv then
         for _, model in ipairs(hv:GetChildren()) do
-            if model:GetAttribute("HerdId") then
+            local hasId = false
+            pcall(function() hasId = (model:GetAttribute("HerdId") ~= nil) end)
+            if hasId then
                 local _, tierName, _, stageName = getCreatureMeta(model.Name, model)
                 local pp = model:IsA("Model") and (model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")) or model
                 local pos = (pp and pp:IsA("BasePart")) and pp.Position or nil
@@ -334,7 +349,7 @@ end
 -- ======================================================
 --  REMOTES & BACKGROUND STATES
 -- ======================================================
-local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
+local Remotes = ReplicatedStorage and ReplicatedStorage:FindFirstChild("Remotes")
 local HerdShootRE = Remotes and Remotes:FindFirstChild("HerdShoot")
 local ShotFxRE = Remotes and Remotes:FindFirstChild("ShotFx")
 local ScopeUseRE = Remotes and Remotes:FindFirstChild("ScopeUse")
@@ -408,7 +423,7 @@ local aimRenderConn = RunService.RenderStepped:Connect(function(dt)
         local lookFlat = Vector3.new(aimPos.X, hrp.Position.Y, aimPos.Z)
         if (lookFlat - hrp.Position).Magnitude > 0.5 then
             local goalCFrame = CFrame.lookAt(hrp.Position, lookFlat)
-            hrp.CFrame = hrp.CFrame:Lerp(goalCFrame, alpha)
+            pcall(function() hrp.CFrame = hrp.CFrame:Lerp(goalCFrame, alpha) end)
         end
     end
 
@@ -417,7 +432,7 @@ local aimRenderConn = RunService.RenderStepped:Connect(function(dt)
         local camPos = cam.CFrame.Position
         if (aimPos - camPos).Magnitude > 1 then
             local targetCam = CFrame.lookAt(camPos, aimPos)
-            cam.CFrame = cam.CFrame:Lerp(targetCam, alpha)
+            pcall(function() cam.CFrame = cam.CFrame:Lerp(targetCam, alpha) end)
         end
     end
 
@@ -487,7 +502,7 @@ local function teleportToPowerStation(forceTp, sessionId)
 
     local dist = (hrp.Position - targetPos).Magnitude
     if forceTp or dist > 6 then
-        hrp.CFrame = CFrame.new(targetPos)
+        pcall(function() hrp.CFrame = CFrame.new(targetPos) end)
         task.wait(0.08)
         if not autoPowerRunning or sessionId ~= autoPowerSessionId then return false end
     end
@@ -497,8 +512,12 @@ local function teleportToPowerStation(forceTp, sessionId)
         local sign = station and station:FindFirstChild("Sign")
         local screen = sign and sign:FindFirstChild("Screen")
         local prompt = screen and screen:FindFirstChildOfClass("ProximityPrompt")
-        if prompt and type(fireproximityprompt) == "function" then
-            pcall(fireproximityprompt, prompt)
+        if prompt then
+            pcall(function()
+                if type(fireproximityprompt) == "function" then
+                    fireproximityprompt(prompt)
+                end
+            end)
         end
     end
 
@@ -576,11 +595,12 @@ end
 local function runAutoBuyBestGun()
     pcall(function()
         if not GunShopBuyRE then return end
+        local bp = lp:FindFirstChild("Backpack")
         for i = #GunCatalog, 1, -1 do
             local gun = GunCatalog[i]
             local cap = getGunCaptionState(gun.name)
             local owned = (cap == "EQUIP" or cap == "EQUIPPED")
-                or (lp.Backpack:FindFirstChild(gun.name) ~= nil)
+                or (bp and bp:FindFirstChild(gun.name) ~= nil)
                 or (lp.Character and lp.Character:FindFirstChild(gun.name) ~= nil)
 
             if owned then
@@ -594,6 +614,7 @@ end
 
 local function runAutoEquipBestGun()
     pcall(function()
+        local bp = lp:FindFirstChild("Backpack")
         for i = #GunCatalog, 1, -1 do
             local gun = GunCatalog[i]
             local cap = getGunCaptionState(gun.name)
@@ -602,7 +623,7 @@ local function runAutoEquipBestGun()
                 return
             end
 
-            local bpTool = lp.Backpack:FindFirstChild(gun.name)
+            local bpTool = bp and bp:FindFirstChild(gun.name)
             if bpTool and bpTool:IsA("Tool") and lp.Character then
                 local hum = lp.Character:FindFirstChildOfClass("Humanoid")
                 if hum then
@@ -668,7 +689,10 @@ local function resolveItemRarity(itemName, frameInstance)
     end
 
     if frameInstance then
-        local attrTier = frameInstance:GetAttribute("Rarity") or frameInstance:GetAttribute("Tier")
+        local attrTier = nil
+        pcall(function()
+            attrTier = frameInstance:GetAttribute("Rarity") or frameInstance:GetAttribute("Tier")
+        end)
         if type(attrTier) == "string" and attrTier ~= "" then
             return attrTier:lower()
         end
@@ -690,7 +714,8 @@ end
 local function extractNumericIdFromFrame(frameInstance)
     if not frameInstance then return nil end
     for _, attrName in ipairs({ "Id", "PetId", "AnimalId", "Index", "Slot" }) do
-        local v = tonumber(frameInstance:GetAttribute(attrName))
+        local v = nil
+        pcall(function() v = tonumber(frameInstance:GetAttribute(attrName)) end)
         if v and v > 0 then return v end
     end
     local numMatch = tostring(frameInstance.Name):match("(%d+)")
@@ -1674,7 +1699,7 @@ local openFromClickLock = false
 
 local function forceIconVisible()
     pcall(function()
-        if pgui and gui.Parent ~= pgui and gui.Parent ~= CoreGui then
+        if gui.Parent ~= CoreGui and gui.Parent ~= pgui then
             putGui(gui)
         end
         gui.Enabled = true
@@ -1804,16 +1829,20 @@ end)
 -- ======================================================
 local function readNetworkPingMs()
     local pingMs = nil
-    pcall(function()
-        local net = StatsService and StatsService:FindFirstChild("Network")
-        local item = net and net:FindFirstChild("ServerPing")
-        if item and item:IsA("StatsItem") then
-            pingMs = tonumber(item:GetValue())
-        end
-    end)
+    if StatsService then
+        pcall(function()
+            local net = StatsService:FindFirstChild("Network")
+            local item = net and net:FindFirstChild("ServerPing")
+            if item and type(item.GetValue) == "function" then
+                pingMs = tonumber(item:GetValue())
+            end
+        end)
+    end
     if not pingMs or pingMs <= 0 then
         pcall(function()
-            pingMs = tonumber(lp:GetNetworkPing() * 1000)
+            if type(lp.GetNetworkPing) == "function" then
+                pingMs = tonumber(lp:GetNetworkPing() * 1000)
+            end
         end)
     end
     return math.clamp(math.floor((pingMs or 42) + 0.5), 1, 999)
@@ -1976,7 +2005,8 @@ local function scanLiveHerdView()
     if not hv then return targets end
 
     for _, model in ipairs(hv:GetChildren()) do
-        local herdId = tonumber(model:GetAttribute("HerdId"))
+        local herdId = nil
+        pcall(function() herdId = tonumber(model:GetAttribute("HerdId")) end)
         if herdId then
             local shownName, tierName, rank, stageName, incomeVal, isRealIncome = getCreatureMeta(model.Name, model)
             currentMap[herdId] = {
