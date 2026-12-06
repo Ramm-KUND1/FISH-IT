@@ -1774,93 +1774,84 @@ local sellRarityDropBtn = createActionCardButton(pageAuto, 6, "  ▼ Sell Rarity
 sellRarityDropBtn.TextXAlignment = Enum.TextXAlignment.Left
 local sellRarityPanel = makeChipPanel(pageAuto, 7)
 
--- TAB 3: LIVE STATUS (NEXT & LATEST DIPISAH, FILTER > MYTHIC)
+-- TAB 3: LIVE STATUS (NEXT SPAWN & LAST SPAWN - BARIS KE BAWAH, FILTER > MYTHIC)
 local spawnConn, announceConn
 local highTierSpawnState = {
     nextName = "-",
-    nextTier = "",
+    nextTier = "-",
     nextLane = "-",
     nextT0 = nil,
     nextAnnounceAt = 0,
-    latestName = "-",
-    latestTier = "",
-    latestLane = "-",
-    latestT0 = nil,
-    latestArrivalClock = 0,
+    lastName = "-",
+    lastTier = "-",
+    lastLane = "-",
+    lastId = "-",
+    lastT0 = nil,
+    lastArrivalClock = 0,
 }
 
+local function makeVerticalStatusCard(parent, order, headerText, headerColor, lineCount)
+    local rowH = 14
+    local cardH = 8 + (lineCount * rowH) + ((lineCount - 1) * 2) + 4
+
+    local card = Instance.new("Frame")
+    card.Name = headerText:gsub("%s+", "") .. "Card"
+    card.LayoutOrder = order
+    card.Size = UDim2.new(1, 0, 0, cardH)
+    card.BackgroundColor3 = C.BG_CARD
+    card.BorderSizePixel = 0
+    card.ZIndex = 104
+    card.Parent = parent
+    addCorner(card, 7)
+    addStroke(card, C.BORDER, 1)
+
+    local list = Instance.new("Frame")
+    list.Size = UDim2.new(1, -16, 1, -10)
+    list.Position = UDim2.fromOffset(8, 5)
+    list.BackgroundTransparency = 1
+    list.ZIndex = 105
+    list.Parent = card
+
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 2)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = list
+
+    local hdr = Instance.new("TextLabel")
+    hdr.LayoutOrder = 1
+    hdr.Size = UDim2.new(1, 0, 0, rowH)
+    hdr.BackgroundTransparency = 1
+    hdr.Text = headerText
+    hdr.TextColor3 = headerColor
+    hdr.Font = FONT.DISPLAY
+    hdr.TextSize = 10
+    hdr.TextXAlignment = Enum.TextXAlignment.Left
+    hdr.ZIndex = 105
+    hdr.Parent = list
+
+    local rows = {}
+    for i = 1, lineCount do
+        local lbl = Instance.new("TextLabel")
+        lbl.LayoutOrder = i + 1
+        lbl.Size = UDim2.new(1, 0, 0, rowH)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = "-"
+        lbl.TextColor3 = C.TEXT
+        lbl.Font = (i == 1) and FONT.BOLD or FONT.SEMI
+        lbl.TextSize = 9
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.TextTruncate = Enum.TextTruncate.AtEnd
+        lbl.ZIndex = 105
+        lbl.Parent = list
+        rows[i] = lbl
+    end
+
+    return rows
+end
+
 do
-    local nextCard = Instance.new("Frame")
-    nextCard.Name = "NextSpawnHighTierCard"
-    nextCard.LayoutOrder = 1
-    nextCard.Size = UDim2.new(1, 0, 0, 44)
-    nextCard.BackgroundColor3 = C.BG_CARD
-    nextCard.BorderSizePixel = 0
-    nextCard.ZIndex = 104
-    nextCard.Parent = pageLiveStatus
-    addCorner(nextCard, 7)
-    addStroke(nextCard, C.BORDER, 1)
-
-    local nextHeader = Instance.new("TextLabel")
-    nextHeader.Size = UDim2.new(1, -16, 0, 14)
-    nextHeader.Position = UDim2.fromOffset(8, 5)
-    nextHeader.BackgroundTransparency = 1
-    nextHeader.Text = "NEXT (> MYTHIC)"
-    nextHeader.TextColor3 = C.ACCENT_CYAN
-    nextHeader.Font = FONT.DISPLAY
-    nextHeader.TextSize = 10
-    nextHeader.TextXAlignment = Enum.TextXAlignment.Left
-    nextHeader.ZIndex = 105
-    nextHeader.Parent = nextCard
-
-    local nextValLbl = Instance.new("TextLabel")
-    nextValLbl.Size = UDim2.new(1, -16, 0, 16)
-    nextValLbl.Position = UDim2.fromOffset(8, 21)
-    nextValLbl.BackgroundTransparency = 1
-    nextValLbl.Text = "Menunggu spawn > Mythic..."
-    nextValLbl.TextColor3 = C.TEXT
-    nextValLbl.Font = FONT.BOLD
-    nextValLbl.TextSize = 10
-    nextValLbl.TextXAlignment = Enum.TextXAlignment.Left
-    nextValLbl.TextTruncate = Enum.TextTruncate.AtEnd
-    nextValLbl.ZIndex = 105
-    nextValLbl.Parent = nextCard
-
-    local latestCard = Instance.new("Frame")
-    latestCard.Name = "LatestSpawnHighTierCard"
-    latestCard.LayoutOrder = 2
-    latestCard.Size = UDim2.new(1, 0, 0, 44)
-    latestCard.BackgroundColor3 = C.BG_CARD
-    latestCard.BorderSizePixel = 0
-    latestCard.ZIndex = 104
-    latestCard.Parent = pageLiveStatus
-    addCorner(latestCard, 7)
-    addStroke(latestCard, C.BORDER, 1)
-
-    local latestHeader = Instance.new("TextLabel")
-    latestHeader.Size = UDim2.new(1, -16, 0, 14)
-    latestHeader.Position = UDim2.fromOffset(8, 5)
-    latestHeader.BackgroundTransparency = 1
-    latestHeader.Text = "LATEST (> MYTHIC)"
-    latestHeader.TextColor3 = C.SUCCESS
-    latestHeader.Font = FONT.DISPLAY
-    latestHeader.TextSize = 10
-    latestHeader.TextXAlignment = Enum.TextXAlignment.Left
-    latestHeader.ZIndex = 105
-    latestHeader.Parent = latestCard
-
-    local latestValLbl = Instance.new("TextLabel")
-    latestValLbl.Size = UDim2.new(1, -16, 0, 16)
-    latestValLbl.Position = UDim2.fromOffset(8, 21)
-    latestValLbl.BackgroundTransparency = 1
-    latestValLbl.Text = "Belum ada spawn > Mythic"
-    latestValLbl.TextColor3 = C.TEXT
-    latestValLbl.Font = FONT.BOLD
-    latestValLbl.TextSize = 10
-    latestValLbl.TextXAlignment = Enum.TextXAlignment.Left
-    latestValLbl.TextTruncate = Enum.TextTruncate.AtEnd
-    latestValLbl.ZIndex = 105
-    latestValLbl.Parent = latestCard
+    local nextRows = makeVerticalStatusCard(pageLiveStatus, 1, "NEXT SPAWN", C.ACCENT_CYAN, 3)
+    local lastRows = makeVerticalStatusCard(pageLiveStatus, 2, "LAST SPAWN", C.SUCCESS, 4)
 
     if RE.SpawnAnnounce and RE.SpawnAnnounce:IsA("RemoteEvent") then
         announceConn = RE.SpawnAnnounce.OnClientEvent:Connect(function(announcedValue)
@@ -1887,6 +1878,7 @@ do
 
             local t0Num = tonumber(payload.T0)
             local laneStr = tostring(payload.Lane or "-")
+            local idStr = payload.Id ~= nil and tostring(payload.Id) or "-"
             local serverClock = ReplicatedStorage and tonumber(ReplicatedStorage:GetAttribute("ServerClock"))
 
             if t0Num and serverClock and t0Num > (serverClock + 0.05) then
@@ -1898,15 +1890,16 @@ do
             else
                 if highTierSpawnState.nextName:lower() == shownN:lower() then
                     highTierSpawnState.nextName = "-"
-                    highTierSpawnState.nextTier = ""
+                    highTierSpawnState.nextTier = "-"
                     highTierSpawnState.nextLane = "-"
                     highTierSpawnState.nextT0 = nil
                 end
-                highTierSpawnState.latestName = shownN
-                highTierSpawnState.latestTier = tierN
-                highTierSpawnState.latestLane = laneStr
-                highTierSpawnState.latestT0 = t0Num
-                highTierSpawnState.latestArrivalClock = os.clock()
+                highTierSpawnState.lastName = shownN
+                highTierSpawnState.lastTier = tierN
+                highTierSpawnState.lastLane = laneStr
+                highTierSpawnState.lastId = idStr
+                highTierSpawnState.lastT0 = t0Num
+                highTierSpawnState.lastArrivalClock = os.clock()
             end
         end)
     end
@@ -1916,54 +1909,61 @@ do
             if pageLiveStatus.Visible then
                 local serverClock = ReplicatedStorage and tonumber(ReplicatedStorage:GetAttribute("ServerClock"))
 
-                -- UPDATE KARTU NEXT (> MYTHIC)
+                -- BARIS-BARIS NEXT SPAWN (> MYTHIC)
                 if highTierSpawnState.nextName ~= "-" then
-                    local nTag = (highTierSpawnState.nextTier ~= "" and highTierSpawnState.nextTier ~= "Unknown")
-                        and (" [" .. highTierSpawnState.nextTier .. "]") or ""
-                    local timeStr = ""
+                    local timeRow = "Waktu : Live"
                     if highTierSpawnState.nextT0 and serverClock then
                         local rem = highTierSpawnState.nextT0 - serverClock
                         if rem > 0.05 then
-                            timeStr = string.format(" (in %.1fs)", rem)
+                            timeRow = string.format("Waktu : in %.1fs", rem)
                         else
                             highTierSpawnState.nextName = "-"
-                            highTierSpawnState.nextTier = ""
+                            highTierSpawnState.nextTier = "-"
+                            highTierSpawnState.nextLane = "-"
                             highTierSpawnState.nextT0 = nil
                         end
                     elseif highTierSpawnState.nextAnnounceAt > 0 then
                         local age = os.clock() - highTierSpawnState.nextAnnounceAt
                         if age <= 15 then
-                            timeStr = string.format(" (%.0fs)", age)
+                            timeRow = string.format("Waktu : %.0fs lalu", age)
                         else
                             highTierSpawnState.nextName = "-"
-                            highTierSpawnState.nextTier = ""
+                            highTierSpawnState.nextTier = "-"
+                            highTierSpawnState.nextLane = "-"
                         end
                     end
 
                     if highTierSpawnState.nextName ~= "-" then
-                        local lanePart = (highTierSpawnState.nextLane ~= "-" and highTierSpawnState.nextLane ~= "")
-                            and (" • L" .. highTierSpawnState.nextLane) or ""
-                        nextValLbl.Text = highTierSpawnState.nextName .. nTag .. lanePart .. timeStr
+                        nextRows[1].Text = "Hewan : " .. highTierSpawnState.nextName
+                        nextRows[2].Text = "Rarity : " .. tostring(highTierSpawnState.nextTier)
+                        nextRows[3].Text = timeRow .. " | Lane : " .. tostring(highTierSpawnState.nextLane)
                     else
-                        nextValLbl.Text = "Menunggu spawn > Mythic..."
+                        nextRows[1].Text = "Hewan : Menunggu spawn > Mythic"
+                        nextRows[2].Text = "Rarity : -"
+                        nextRows[3].Text = "Waktu : - | Lane : -"
                     end
                 else
-                    nextValLbl.Text = "Menunggu spawn > Mythic..."
+                    nextRows[1].Text = "Hewan : Menunggu spawn > Mythic"
+                    nextRows[2].Text = "Rarity : -"
+                    nextRows[3].Text = "Waktu : - | Lane : -"
                 end
 
-                -- UPDATE KARTU LATEST (> MYTHIC)
-                if highTierSpawnState.latestName ~= "-" then
-                    local lTag = (highTierSpawnState.latestTier ~= "" and highTierSpawnState.latestTier ~= "Unknown")
-                        and (" [" .. highTierSpawnState.latestTier .. "]") or ""
-                    local agoStr = ""
-                    if highTierSpawnState.latestArrivalClock > 0 then
-                        agoStr = string.format(" (%.1fs lalu)", os.clock() - highTierSpawnState.latestArrivalClock)
-                    end
-                    local lanePart = (highTierSpawnState.latestLane ~= "-" and highTierSpawnState.latestLane ~= "")
-                        and (" • L" .. highTierSpawnState.latestLane) or ""
-                    latestValLbl.Text = highTierSpawnState.latestName .. lTag .. lanePart .. agoStr
+                -- BARIS-BARIS LAST SPAWN (> MYTHIC)
+                if highTierSpawnState.lastName ~= "-" then
+                    local agoStr = highTierSpawnState.lastArrivalClock > 0
+                        and string.format("%.1fs lalu", os.clock() - highTierSpawnState.lastArrivalClock) or "-"
+                    local t0Str = highTierSpawnState.lastT0
+                        and string.format("%.2f", highTierSpawnState.lastT0) or "-"
+
+                    lastRows[1].Text = "Hewan : " .. highTierSpawnState.lastName
+                    lastRows[2].Text = "Rarity : " .. tostring(highTierSpawnState.lastTier)
+                    lastRows[3].Text = "Lane : " .. tostring(highTierSpawnState.lastLane) .. " | Muncul : " .. agoStr
+                    lastRows[4].Text = "HerdId : " .. tostring(highTierSpawnState.lastId) .. " | T0 : " .. t0Str
                 else
-                    latestValLbl.Text = "Belum ada spawn > Mythic"
+                    lastRows[1].Text = "Hewan : Belum ada spawn > Mythic"
+                    lastRows[2].Text = "Rarity : -"
+                    lastRows[3].Text = "Lane : - | Muncul : -"
+                    lastRows[4].Text = "HerdId : - | T0 : -"
                 end
             end
             task.wait(0.25)
