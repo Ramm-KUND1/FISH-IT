@@ -277,7 +277,7 @@ local function buildCreatureDatabase()
     end
 
     if #AvailableTiers == 0 then
-        AvailableTiers = { "Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythic", "Secret" }
+        AvailableTiers = { "Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythic", "Divine", "Secret", "Mystery" }
     else
         table.sort(AvailableTiers, function(a, b)
             local ra = TIER_RANK[a:lower()] or 50
@@ -1540,7 +1540,7 @@ local function createSidebarTab(key, labelText, iconGlyph, order)
 
     local pagePad = Instance.new("UIPadding")
     pagePad.PaddingRight = UDim.new(0, 3)
-    pagePad.PaddingBottom = UDim.new(0, 6)
+    pagePad.PaddingBottom = UDim.new(0, 8)
     pagePad.Parent = page
 
     tabButtons[key] = { btn = btn, lbl = lbl, glyph = glyphLbl, grad = grad }
@@ -1775,100 +1775,325 @@ local sellRarityDropBtn = createActionCardButton(pageAuto, 6, "  ▼ Sell Rarity
 sellRarityDropBtn.TextXAlignment = Enum.TextXAlignment.Left
 local sellRarityPanel = makeChipPanel(pageAuto, 7)
 
--- TAB 3: LIVE STATUS (NEXT SPAWN & LAST SPAWN RAPI, TANPA HERDID & T0)
+-- TAB 3: LIVE STATUS (PER RARITY > MYTHIC, UPDATE HEWAN & WAKTU + TEKS REFRESH)
 local spawnConn, announceConn
-local highTierSpawnState = {
-    nextName = "-",
-    nextTier = "-",
-    nextLane = "-",
-    nextT0 = nil,
-    nextAnnounceAt = 0,
-    lastName = "-",
-    lastTier = "-",
-    lastLane = "-",
-    lastArrivalClock = 0,
-}
+local highTierList = {} -- tiap item: { key, label, rank }
+local nextByTier = {}   -- [tierKey] = { animal = "-", t0 = nil, announceAt = 0, liveSeen = false }
+local lastByTier = {}   -- [tierKey] = { animal = "-", arrivalClock = 0 }
 
-local function makeVerticalStatusCard(parent, order, headerText, headerColor, lineCount)
-    local rowH = 18
-    local padV = 8
-    local gapY = 3
-    local totalLines = lineCount + 1 -- +1 untuk header
-    local cardH = (padV * 2) + (totalLines * rowH) + ((totalLines - 1) * gapY)
+local function rebuildHighTierList()
+    local seen = {}
+    highTierList = {}
 
-    local card = Instance.new("Frame")
-    card.Name = headerText:gsub("%s+", "") .. "Card"
-    card.LayoutOrder = order
-    card.Size = UDim2.new(1, 0, 0, cardH)
-    card.BackgroundColor3 = C.BG_CARD
-    card.BorderSizePixel = 0
-    card.ZIndex = 104
-    card.Parent = parent
-    addCorner(card, 8)
-    addStroke(card, C.BORDER, 1)
-
-    local list = Instance.new("Frame")
-    list.Size = UDim2.new(1, -20, 1, -(padV * 2))
-    list.Position = UDim2.fromOffset(10, padV)
-    list.BackgroundTransparency = 1
-    list.ZIndex = 105
-    list.Parent = card
-
-    local layout = Instance.new("UIListLayout")
-    layout.Padding = UDim.new(0, gapY)
-    layout.SortOrder = Enum.SortOrder.LayoutOrder
-    layout.Parent = list
-
-    local hdr = Instance.new("TextLabel")
-    hdr.LayoutOrder = 1
-    hdr.Size = UDim2.new(1, 0, 0, rowH)
-    hdr.BackgroundTransparency = 1
-    hdr.Text = headerText
-    hdr.TextColor3 = headerColor
-    hdr.Font = FONT.DISPLAY
-    hdr.TextSize = 10
-    hdr.TextXAlignment = Enum.TextXAlignment.Left
-    hdr.TextYAlignment = Enum.TextYAlignment.Center
-    hdr.ZIndex = 105
-    hdr.Parent = list
-
-    local rows = {}
-    for i = 1, lineCount do
-        local lbl = Instance.new("TextLabel")
-        lbl.LayoutOrder = i + 1
-        lbl.Size = UDim2.new(1, 0, 0, rowH)
-        lbl.BackgroundTransparency = 1
-        lbl.Text = "-"
-        lbl.TextColor3 = C.TEXT
-        lbl.Font = (i == 1) and FONT.BOLD or FONT.SEMI
-        lbl.TextSize = 9
-        lbl.TextXAlignment = Enum.TextXAlignment.Left
-        lbl.TextYAlignment = Enum.TextYAlignment.Center
-        lbl.TextTruncate = Enum.TextTruncate.AtEnd
-        lbl.ZIndex = 105
-        lbl.Parent = list
-        rows[i] = lbl
+    local function tryAddTier(rawTier)
+        if type(rawTier) ~= "string" or rawTier == "" then return end
+        local low = rawTier:lower()
+        if low == "unknown" then return end
+        local rk = TIER_RANK[low] or 0
+        if rk > MYTHIC_RANK and not seen[low] then
+            seen[low] = true
+            local pretty = rawTier:sub(1, 1):upper() .. rawTier:sub(2)
+            table.insert(highTierList, {
+                key = low,
+                label = pretty,
+                rank = rk,
+            })
+        end
     end
 
-    return rows
+    for _, tName in ipairs(AvailableTiers) do
+        tryAddTier(tName)
+    end
+    for tKey, rk in pairs(TIER_RANK) do
+        if rk > MYTHIC_RANK then
+            tryAddTier(tKey)
+        end
+    end
+
+    table.sort(highTierList, function(a, b)
+        if a.rank ~= b.rank then return a.rank < b.rank end
+        return a.label < b.label
+    end)
+
+    for _, item in ipairs(highTierList) do
+        if not nextByTier[item.key] then
+            nextByTier[item.key] = { animal = "-", t0 = nil, announceAt = 0, liveSeen = false }
+        end
+        if not lastByTier[item.key] then
+            lastByTier[item.key] = { animal = "-", arrivalClock = 0 }
+        end
+    end
+end
+
+local function resetHighTierSlots()
+    for _, item in ipairs(highTierList) do
+        nextByTier[item.key] = { animal = "-", t0 = nil, announceAt = 0, liveSeen = false }
+        lastByTier[item.key] = { animal = "-", arrivalClock = 0 }
+    end
 end
 
 do
-    local nextRows = makeVerticalStatusCard(pageLiveStatus, 1, "NEXT SPAWN", C.ACCENT_CYAN, 3)
-    local lastRows = makeVerticalStatusCard(pageLiveStatus, 2, "LAST SPAWN", C.SUCCESS, 3)
+    rebuildHighTierList()
+
+    local refreshBtn = createActionCardButton(pageLiveStatus, 1, "REFRESH", C.BG_CARD, C.ACCENT_CYAN)
+    refreshBtn.Font = FONT.DISPLAY
+
+    local nextCard = Instance.new("Frame")
+    nextCard.Name = "NextSpawnSectionCard"
+    nextCard.LayoutOrder = 2
+    nextCard.Size = UDim2.new(1, 0, 0, 60)
+    nextCard.BackgroundColor3 = C.BG_CARD
+    nextCard.BorderSizePixel = 0
+    nextCard.ZIndex = 104
+    nextCard.Parent = pageLiveStatus
+    addCorner(nextCard, 8)
+    addStroke(nextCard, C.BORDER, 1)
+
+    local nextPad = Instance.new("UIPadding")
+    nextPad.PaddingTop = UDim.new(0, 7)
+    nextPad.PaddingBottom = UDim.new(0, 7)
+    nextPad.PaddingLeft = UDim.new(0, 9)
+    nextPad.PaddingRight = UDim.new(0, 9)
+    nextPad.Parent = nextCard
+
+    local nextLayout = Instance.new("UIListLayout")
+    nextLayout.Padding = UDim.new(0, 2)
+    nextLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    nextLayout.Parent = nextCard
+
+    local nextTitleLbl = Instance.new("TextLabel")
+    nextTitleLbl.LayoutOrder = 1
+    nextTitleLbl.Size = UDim2.new(1, 0, 0, 16)
+    nextTitleLbl.BackgroundTransparency = 1
+    nextTitleLbl.Text = "NEXT SPAWN"
+    nextTitleLbl.TextColor3 = C.ACCENT_CYAN
+    nextTitleLbl.Font = FONT.DISPLAY
+    nextTitleLbl.TextSize = 10
+    nextTitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+    nextTitleLbl.ZIndex = 105
+    nextTitleLbl.Parent = nextCard
+
+    local lastCard = Instance.new("Frame")
+    lastCard.Name = "LastSpawnSectionCard"
+    lastCard.LayoutOrder = 3
+    lastCard.Size = UDim2.new(1, 0, 0, 60)
+    lastCard.BackgroundColor3 = C.BG_CARD
+    lastCard.BorderSizePixel = 0
+    lastCard.ZIndex = 104
+    lastCard.Parent = pageLiveStatus
+    addCorner(lastCard, 8)
+    addStroke(lastCard, C.BORDER, 1)
+
+    local lastPad = Instance.new("UIPadding")
+    lastPad.PaddingTop = UDim.new(0, 7)
+    lastPad.PaddingBottom = UDim.new(0, 7)
+    lastPad.PaddingLeft = UDim.new(0, 9)
+    lastPad.PaddingRight = UDim.new(0, 9)
+    lastPad.Parent = lastCard
+
+    local lastLayout = Instance.new("UIListLayout")
+    lastLayout.Padding = UDim.new(0, 2)
+    lastLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    lastLayout.Parent = lastCard
+
+    local lastTitleLbl = Instance.new("TextLabel")
+    lastTitleLbl.LayoutOrder = 1
+    lastTitleLbl.Size = UDim2.new(1, 0, 0, 16)
+    lastTitleLbl.BackgroundTransparency = 1
+    lastTitleLbl.Text = "LAST SPAWN"
+    lastTitleLbl.TextColor3 = C.SUCCESS
+    lastTitleLbl.Font = FONT.DISPLAY
+    lastTitleLbl.TextSize = 10
+    lastTitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+    lastTitleLbl.ZIndex = 105
+    lastTitleLbl.Parent = lastCard
+
+    local nextSlotRows = {} -- [tierKey] = { hewanLbl, rarityLbl, waktuLbl, spacer }
+    local lastSlotRows = {} -- [tierKey] = { hewanLbl, rarityLbl, waktuLbl, spacer }
+
+    local function buildTierSlotBlock(parentCard, tierItem, baseOrder, targetMap)
+        local rowH = 15
+        local items = {}
+
+        local hewanLbl = Instance.new("TextLabel")
+        hewanLbl.LayoutOrder = baseOrder
+        hewanLbl.Size = UDim2.new(1, 0, 0, rowH)
+        hewanLbl.BackgroundTransparency = 1
+        hewanLbl.Text = "Hewan : -"
+        hewanLbl.TextColor3 = C.TEXT
+        hewanLbl.Font = FONT.BOLD
+        hewanLbl.TextSize = 9
+        hewanLbl.TextXAlignment = Enum.TextXAlignment.Left
+        hewanLbl.TextTruncate = Enum.TextTruncate.AtEnd
+        hewanLbl.ZIndex = 105
+        hewanLbl.Parent = parentCard
+
+        local rarityLbl = Instance.new("TextLabel")
+        rarityLbl.LayoutOrder = baseOrder + 1
+        rarityLbl.Size = UDim2.new(1, 0, 0, rowH)
+        rarityLbl.BackgroundTransparency = 1
+        rarityLbl.Text = "Rarity   : " .. tierItem.label
+        rarityLbl.TextColor3 = TIER_COLORS[tierItem.key] or C.TEXT
+        rarityLbl.Font = FONT.SEMI
+        rarityLbl.TextSize = 9
+        rarityLbl.TextXAlignment = Enum.TextXAlignment.Left
+        rarityLbl.TextTruncate = Enum.TextTruncate.AtEnd
+        rarityLbl.ZIndex = 105
+        rarityLbl.Parent = parentCard
+
+        local waktuLbl = Instance.new("TextLabel")
+        waktuLbl.LayoutOrder = baseOrder + 2
+        waktuLbl.Size = UDim2.new(1, 0, 0, rowH)
+        waktuLbl.BackgroundTransparency = 1
+        waktuLbl.Text = "Waktu  : -"
+        waktuLbl.TextColor3 = C.MUTED
+        waktuLbl.Font = FONT.SEMI
+        waktuLbl.TextSize = 9
+        waktuLbl.TextXAlignment = Enum.TextXAlignment.Left
+        waktuLbl.TextTruncate = Enum.TextTruncate.AtEnd
+        waktuLbl.ZIndex = 105
+        waktuLbl.Parent = parentCard
+
+        local spacer = Instance.new("Frame")
+        spacer.LayoutOrder = baseOrder + 3
+        spacer.Size = UDim2.new(1, 0, 0, 6)
+        spacer.BackgroundTransparency = 1
+        spacer.ZIndex = 104
+        spacer.Parent = parentCard
+
+        items.hewan = hewanLbl
+        items.rarity = rarityLbl
+        items.waktu = waktuLbl
+        items.spacer = spacer
+        targetMap[tierItem.key] = items
+    end
+
+    local function rebuildSlotCards()
+        for _, ch in ipairs(nextCard:GetChildren()) do
+            if ch ~= nextTitleLbl and ch:IsA("GuiObject") then ch:Destroy() end
+        end
+        for _, ch in ipairs(lastCard:GetChildren()) do
+            if ch ~= lastTitleLbl and ch:IsA("GuiObject") then ch:Destroy() end
+        end
+        nextSlotRows = {}
+        lastSlotRows = {}
+
+        local ord = 2
+        for idx, item in ipairs(highTierList) do
+            buildTierSlotBlock(nextCard, item, ord, nextSlotRows)
+            buildTierSlotBlock(lastCard, item, ord, lastSlotRows)
+            if idx == #highTierList then
+                nextSlotRows[item.key].spacer.Visible = false
+                lastSlotRows[item.key].spacer.Visible = false
+            end
+            ord += 4
+        end
+
+        local slotBlockH = (15 * 3) + 6 + 2
+        local totalCardH = 14 + 16 + (#highTierList * slotBlockH)
+        nextCard.Size = UDim2.new(1, 0, 0, math.max(66, totalCardH))
+        lastCard.Size = UDim2.new(1, 0, 0, math.max(66, totalCardH))
+    end
+
+    local function updateLiveStatusRows()
+        local serverClock = ReplicatedStorage and tonumber(ReplicatedStorage:GetAttribute("ServerClock"))
+        local now = os.clock()
+
+        for _, item in ipairs(highTierList) do
+            local tKey = item.key
+            local nState = nextByTier[tKey]
+            local lState = lastByTier[tKey]
+            local nRow = nextSlotRows[tKey]
+            local lRow = lastSlotRows[tKey]
+
+            if nState and nRow then
+                local timeText = "-"
+                if nState.animal ~= "-" then
+                    if nState.t0 and serverClock then
+                        local rem = nState.t0 - serverClock
+                        if rem > 0.05 then
+                            timeText = string.format("in %.1fs", rem)
+                        else
+                            nState.animal = "-"
+                            nState.t0 = nil
+                            nState.announceAt = 0
+                            nState.liveSeen = false
+                            timeText = "-"
+                        end
+                    elseif nState.announceAt > 0 then
+                        local age = now - nState.announceAt
+                        if age <= 15 then
+                            timeText = string.format("%.0fs", age)
+                        else
+                            nState.animal = "-"
+                            nState.announceAt = 0
+                            nState.liveSeen = false
+                            timeText = "-"
+                        end
+                    elseif nState.liveSeen then
+                        timeText = "Live"
+                    end
+                end
+
+                nRow.hewan.Text = "Hewan : " .. tostring(nState.animal)
+                nRow.waktu.Text = "Waktu  : " .. timeText
+            end
+
+            if lState and lRow then
+                local lastTimeText = "-"
+                if lState.animal ~= "-" and lState.arrivalClock > 0 then
+                    lastTimeText = string.format("%.1fs lalu", math.max(0, now - lState.arrivalClock))
+                end
+
+                lRow.hewan.Text = "Hewan : " .. tostring(lState.animal)
+                lRow.waktu.Text = "Waktu  : " .. lastTimeText
+            end
+        end
+    end
+
+    local function ensureTierTrackedIfHigh(tierName, rankNum)
+        if not isAboveMythic(tierName, rankNum) then return nil end
+        local low = tostring(tierName):lower()
+        if not nextByTier[low] then
+            rebuildHighTierList()
+            if not nextByTier[low] then
+                table.insert(highTierList, {
+                    key = low,
+                    label = tierName:sub(1, 1):upper() .. tierName:sub(2),
+                    rank = tonumber(rankNum) or 7,
+                })
+                nextByTier[low] = { animal = "-", t0 = nil, announceAt = 0, liveSeen = false }
+                lastByTier[low] = { animal = "-", arrivalClock = 0 }
+            end
+            rebuildSlotCards()
+        end
+        return low
+    end
+
+    rebuildSlotCards()
+    updateLiveStatusRows()
+
+    refreshBtn.MouseButton1Click:Connect(function()
+        resetHighTierSlots()
+        updateLiveStatusRows()
+        pushShotToast("Live Status", "Data NEXT SPAWN & LAST SPAWN di-refresh", C.ACCENT_CYAN)
+    end)
 
     if RE.SpawnAnnounce and RE.SpawnAnnounce:IsA("RemoteEvent") then
         announceConn = RE.SpawnAnnounce.OnClientEvent:Connect(function(announcedValue)
             local rawA = tostring(announcedValue or "")
             if rawA == "" then return end
             local shownA, tierA, rankA = getCreatureMeta(rawA, nil)
-            if isAboveMythic(tierA, rankA) then
-                highTierSpawnState.nextName = shownA
-                highTierSpawnState.nextTier = tierA
-                highTierSpawnState.nextLane = "-"
-                highTierSpawnState.nextT0 = nil
-                highTierSpawnState.nextAnnounceAt = os.clock()
-            end
+            local tKey = ensureTierTrackedIfHigh(tierA, rankA)
+            if not tKey then return end
+
+            nextByTier[tKey] = {
+                animal = shownA,
+                t0 = nil,
+                announceAt = os.clock(),
+                liveSeen = false,
+            }
+            updateLiveStatusRows()
         end)
     end
 
@@ -1878,90 +2103,37 @@ do
             local rawN = tostring(payload.Name or "")
             if rawN == "" then return end
             local shownN, tierN, rankN = getCreatureMeta(rawN, nil)
-            if not isAboveMythic(tierN, rankN) then return end
+            local tKey = ensureTierTrackedIfHigh(tierN, rankN)
+            if not tKey then return end
 
             local t0Num = tonumber(payload.T0)
-            local laneStr = tostring(payload.Lane or "-")
             local serverClock = ReplicatedStorage and tonumber(ReplicatedStorage:GetAttribute("ServerClock"))
 
             if t0Num and serverClock and t0Num > (serverClock + 0.05) then
-                highTierSpawnState.nextName = shownN
-                highTierSpawnState.nextTier = tierN
-                highTierSpawnState.nextLane = laneStr
-                highTierSpawnState.nextT0 = t0Num
-                highTierSpawnState.nextAnnounceAt = os.clock()
+                nextByTier[tKey] = {
+                    animal = shownN,
+                    t0 = t0Num,
+                    announceAt = os.clock(),
+                    liveSeen = true,
+                }
             else
-                if highTierSpawnState.nextName:lower() == shownN:lower() then
-                    highTierSpawnState.nextName = "-"
-                    highTierSpawnState.nextTier = "-"
-                    highTierSpawnState.nextLane = "-"
-                    highTierSpawnState.nextT0 = nil
+                local curNext = nextByTier[tKey]
+                if curNext and curNext.animal:lower() == shownN:lower() then
+                    nextByTier[tKey] = { animal = "-", t0 = nil, announceAt = 0, liveSeen = false }
                 end
-                highTierSpawnState.lastName = shownN
-                highTierSpawnState.lastTier = tierN
-                highTierSpawnState.lastLane = laneStr
-                highTierSpawnState.lastArrivalClock = os.clock()
+                lastByTier[tKey] = {
+                    animal = shownN,
+                    arrivalClock = os.clock(),
+                }
             end
+            updateLiveStatusRows()
         end)
     end
 
     task.spawn(function()
         while gui and gui.Parent do
             if pageLiveStatus.Visible then
-                local serverClock = ReplicatedStorage and tonumber(ReplicatedStorage:GetAttribute("ServerClock"))
-
-                -- BARIS-BARIS NEXT SPAWN (> MYTHIC)
-                if highTierSpawnState.nextName ~= "-" then
-                    local timeRow = "Waktu : Live"
-                    if highTierSpawnState.nextT0 and serverClock then
-                        local rem = highTierSpawnState.nextT0 - serverClock
-                        if rem > 0.05 then
-                            timeRow = string.format("Waktu : in %.1fs", rem)
-                        else
-                            highTierSpawnState.nextName = "-"
-                            highTierSpawnState.nextTier = "-"
-                            highTierSpawnState.nextLane = "-"
-                            highTierSpawnState.nextT0 = nil
-                        end
-                    elseif highTierSpawnState.nextAnnounceAt > 0 then
-                        local age = os.clock() - highTierSpawnState.nextAnnounceAt
-                        if age <= 15 then
-                            timeRow = string.format("Waktu : %.0fs lalu", age)
-                        else
-                            highTierSpawnState.nextName = "-"
-                            highTierSpawnState.nextTier = "-"
-                            highTierSpawnState.nextLane = "-"
-                        end
-                    end
-
-                    if highTierSpawnState.nextName ~= "-" then
-                        nextRows[1].Text = "Hewan  : " .. highTierSpawnState.nextName
-                        nextRows[2].Text = "Rarity : " .. tostring(highTierSpawnState.nextTier)
-                        nextRows[3].Text = timeRow .. "  |  Lane : " .. tostring(highTierSpawnState.nextLane)
-                    else
-                        nextRows[1].Text = "Hewan  : Menunggu spawn > Mythic"
-                        nextRows[2].Text = "Rarity : -"
-                        nextRows[3].Text = "Waktu : -  |  Lane : -"
-                    end
-                else
-                    nextRows[1].Text = "Hewan  : Menunggu spawn > Mythic"
-                    nextRows[2].Text = "Rarity : -"
-                    nextRows[3].Text = "Waktu : -  |  Lane : -"
-                end
-
-                -- BARIS-BARIS LAST SPAWN (> MYTHIC, TANPA HERDID & T0)
-                if highTierSpawnState.lastName ~= "-" then
-                    local agoStr = highTierSpawnState.lastArrivalClock > 0
-                        and string.format("%.1fs lalu", os.clock() - highTierSpawnState.lastArrivalClock) or "-"
-
-                    lastRows[1].Text = "Hewan  : " .. highTierSpawnState.lastName
-                    lastRows[2].Text = "Rarity : " .. tostring(highTierSpawnState.lastTier)
-                    lastRows[3].Text = "Lane : " .. tostring(highTierSpawnState.lastLane) .. "  |  Muncul : " .. agoStr
-                else
-                    lastRows[1].Text = "Hewan  : Belum ada spawn > Mythic"
-                    lastRows[2].Text = "Rarity : -"
-                    lastRows[3].Text = "Lane : -  |  Muncul : -"
-                end
+                updateLiveStatusRows()
             end
             task.wait(0.25)
         end
