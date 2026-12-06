@@ -376,7 +376,7 @@ do
         HerdShoot = "HerdShoot", ShotFx = "ShotFx", ScopeUse = "ScopeUse",
         AfkBoost = "AfkBoost", AfkLeave = "AfkLeave", AfkUpgrade = "AfkUpgrade",
         FarmUpgrade = "FarmUpgrade", GunShopBuy = "GunShopBuy", GunShopEquip = "GunShopEquip",
-        EggAction = "EggAction",
+        EggAction = "EggAction", HerdSpawn = "HerdSpawn", SpawnAnnounce = "SpawnAnnounce",
     }) do
         RE[key] = Remotes and Remotes:FindFirstChild(remName)
     end
@@ -1553,7 +1553,7 @@ end
 
 local pageMain = createSidebarTab("main", "Main", "⌂", 1)
 local pageAuto = createSidebarTab("automation", "Automation", "⚙", 2)
-createSidebarTab("livestatus", "Live Status", "〰", 3)
+local pageLiveStatus = createSidebarTab("livestatus", "Live Status", "〰", 3)
 local pageMisc = createSidebarTab("misc", "Misc", "❖", 4)
 
 local function createActionCardButton(parent, order, text, bgColor, textColor)
@@ -1764,6 +1764,148 @@ local autoSellSwitch = createPillToggleRow(pageAuto, 5, "Auto Sell by Rarity")
 local sellRarityDropBtn = createActionCardButton(pageAuto, 6, "  ▼ Sell Rarity: None Selected", C.BG_CARD, C.TEXT)
 sellRarityDropBtn.TextXAlignment = Enum.TextXAlignment.Left
 local sellRarityPanel = makeChipPanel(pageAuto, 7)
+
+-- TAB 3: LIVE STATUS (NEXT SPAWN)
+local spawnConn, announceConn
+local nextSpawnState = {
+    announcedName = "-",
+    announcedAt = 0,
+    lastSpawnName = "-",
+    lastSpawnTier = "",
+    lastSpawnLane = "-",
+    lastSpawnT0 = nil,
+    lastArrivalClock = 0,
+    avgInterval = nil,
+}
+
+do
+    local nextSpawnCard = Instance.new("Frame")
+    nextSpawnCard.Name = "NextSpawnStatusCard"
+    nextSpawnCard.LayoutOrder = 1
+    nextSpawnCard.Size = UDim2.new(1, 0, 0, 76)
+    nextSpawnCard.BackgroundColor3 = C.BG_CARD
+    nextSpawnCard.BorderSizePixel = 0
+    nextSpawnCard.ZIndex = 104
+    nextSpawnCard.Parent = pageLiveStatus
+    addCorner(nextSpawnCard, 7)
+    addStroke(nextSpawnCard, C.BORDER, 1)
+
+    local nsTitle = Instance.new("TextLabel")
+    nsTitle.Size = UDim2.new(1, -16, 0, 14)
+    nsTitle.Position = UDim2.fromOffset(8, 5)
+    nsTitle.BackgroundTransparency = 1
+    nsTitle.Text = "NEXT SPAWN"
+    nsTitle.TextColor3 = C.SUCCESS
+    nsTitle.Font = FONT.DISPLAY
+    nsTitle.TextSize = 10
+    nsTitle.TextXAlignment = Enum.TextXAlignment.Left
+    nsTitle.ZIndex = 105
+    nsTitle.Parent = nextSpawnCard
+
+    local nsMainLbl = Instance.new("TextLabel")
+    nsMainLbl.Size = UDim2.new(1, -16, 0, 16)
+    nsMainLbl.Position = UDim2.fromOffset(8, 21)
+    nsMainLbl.BackgroundTransparency = 1
+    nsMainLbl.Text = "Menunggu data HerdSpawn..."
+    nsMainLbl.TextColor3 = C.TEXT
+    nsMainLbl.Font = FONT.BOLD
+    nsMainLbl.TextSize = 10
+    nsMainLbl.TextXAlignment = Enum.TextXAlignment.Left
+    nsMainLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    nsMainLbl.ZIndex = 105
+    nsMainLbl.Parent = nextSpawnCard
+
+    local nsAnnounceLbl = Instance.new("TextLabel")
+    nsAnnounceLbl.Size = UDim2.new(1, -16, 0, 14)
+    nsAnnounceLbl.Position = UDim2.fromOffset(8, 38)
+    nsAnnounceLbl.BackgroundTransparency = 1
+    nsAnnounceLbl.Text = "Announce: -"
+    nsAnnounceLbl.TextColor3 = C.ACCENT_CYAN
+    nsAnnounceLbl.Font = FONT.SEMI
+    nsAnnounceLbl.TextSize = 9
+    nsAnnounceLbl.TextXAlignment = Enum.TextXAlignment.Left
+    nsAnnounceLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    nsAnnounceLbl.ZIndex = 105
+    nsAnnounceLbl.Parent = nextSpawnCard
+
+    local nsMetaLbl = Instance.new("TextLabel")
+    nsMetaLbl.Size = UDim2.new(1, -16, 0, 14)
+    nsMetaLbl.Position = UDim2.fromOffset(8, 54)
+    nsMetaLbl.BackgroundTransparency = 1
+    nsMetaLbl.Text = "Interval: - | Lane: -"
+    nsMetaLbl.TextColor3 = C.MUTED
+    nsMetaLbl.Font = FONT.SEMI
+    nsMetaLbl.TextSize = 9
+    nsMetaLbl.TextXAlignment = Enum.TextXAlignment.Left
+    nsMetaLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    nsMetaLbl.ZIndex = 105
+    nsMetaLbl.Parent = nextSpawnCard
+
+    if RE.SpawnAnnounce and RE.SpawnAnnounce:IsA("RemoteEvent") then
+        announceConn = RE.SpawnAnnounce.OnClientEvent:Connect(function(announcedValue)
+            local rawA = tostring(announcedValue or "-")
+            local shownA, tierA = getCreatureMeta(rawA, nil)
+            local tagA = (tierA ~= "" and tierA ~= "Unknown") and (" [" .. tierA .. "]") or ""
+            nextSpawnState.announcedName = shownA .. tagA
+            nextSpawnState.announcedAt = os.clock()
+        end)
+    end
+
+    if RE.HerdSpawn and RE.HerdSpawn:IsA("RemoteEvent") then
+        spawnConn = RE.HerdSpawn.OnClientEvent:Connect(function(payload)
+            if type(payload) ~= "table" then return end
+            local nowClock = os.clock()
+            if nextSpawnState.lastArrivalClock > 0 then
+                local dtSpawn = nowClock - nextSpawnState.lastArrivalClock
+                if dtSpawn > 0.05 and dtSpawn < 30 then
+                    nextSpawnState.avgInterval = nextSpawnState.avgInterval
+                        and ((nextSpawnState.avgInterval * 0.75) + (dtSpawn * 0.25))
+                        or dtSpawn
+                end
+            end
+            nextSpawnState.lastArrivalClock = nowClock
+
+            local rawN = tostring(payload.Name or "-")
+            local shownN, tierN = getCreatureMeta(rawN, nil)
+            nextSpawnState.lastSpawnName = shownN
+            nextSpawnState.lastSpawnTier = tierN
+            nextSpawnState.lastSpawnLane = tostring(payload.Lane or "-")
+            nextSpawnState.lastSpawnT0 = tonumber(payload.T0)
+        end)
+    end
+
+    task.spawn(function()
+        while gui and gui.Parent do
+            if pageLiveStatus.Visible then
+                local serverClock = ReplicatedStorage and tonumber(ReplicatedStorage:GetAttribute("ServerClock"))
+                local timeInfo = "Live"
+                if nextSpawnState.lastSpawnT0 and serverClock then
+                    local delta = nextSpawnState.lastSpawnT0 - serverClock
+                    if delta > 0.05 then
+                        timeInfo = string.format("in %.1fs", delta)
+                    else
+                        timeInfo = string.format("%.1fs lalu", math.abs(delta))
+                    end
+                elseif nextSpawnState.lastArrivalClock > 0 then
+                    timeInfo = string.format("%.1fs lalu", os.clock() - nextSpawnState.lastArrivalClock)
+                end
+
+                local tierTag = (nextSpawnState.lastSpawnTier ~= "" and nextSpawnState.lastSpawnTier ~= "Unknown")
+                    and (" [" .. nextSpawnState.lastSpawnTier .. "]") or ""
+                nsMainLbl.Text = string.format("Next/Latest: %s%s (%s)", nextSpawnState.lastSpawnName, tierTag, timeInfo)
+
+                local ageAnn = nextSpawnState.announcedAt > 0
+                    and string.format(" (%.0fs lalu)", os.clock() - nextSpawnState.announcedAt) or ""
+                nsAnnounceLbl.Text = "Announce: " .. nextSpawnState.announcedName .. ageAnn
+
+                local intStr = nextSpawnState.avgInterval
+                    and string.format("%.2fs", nextSpawnState.avgInterval) or "-"
+                nsMetaLbl.Text = string.format("Interval: %s | Lane: %s", intStr, nextSpawnState.lastSpawnLane)
+            end
+            task.wait(0.25)
+        end
+    end)
+end
 
 -- TAB 4: MISC
 local fxSwitch = createPillToggleRow(pageMisc, 1, "Visual Peluru (Shot FX)")
@@ -2567,6 +2709,8 @@ for _, tbl in ipairs({ gEnv, _G }) do
             autoSellRunning = false
             currentLockedTarget = nil
             if telemetryConn then pcall(function() telemetryConn:Disconnect() end) end
+            if spawnConn then pcall(function() spawnConn:Disconnect() end) end
+            if announceConn then pcall(function() announceConn:Disconnect() end) end
             pcall(function() if gui then gui:Destroy() end end)
         end
     end
