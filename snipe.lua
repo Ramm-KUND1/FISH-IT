@@ -8,7 +8,7 @@ local CONFIG = {
     SEND_SHOT_FX = false,
     ICON_ASSET_ID = 82229065321568,
     NEXT_SPAWN_FALLBACK_SEC = 60,
-    AUTO_RESCHEDULE_NEXT = false,
+    AUTO_RESCHEDULE_NEXT = true,
 }
 
 local Players = game:GetService("Players")
@@ -1827,20 +1827,48 @@ local sellRarityDropBtn = createActionCardButton(pageAuto, 6, "  ▼ Sell Rarity
 sellRarityDropBtn.TextXAlignment = Enum.TextXAlignment.Left
 local sellRarityPanel = makeChipPanel(pageAuto, 7)
 
--- TAB 3: LIVE STATUS (NEXT SPAWN COUNTDOWN + AUTO UPDATE SAAT SELESAI + LAST SPAWN + REFRESH)
+-- TAB 3: LIVE STATUS (LANGSUNG MUNCUL HEWAN + HITUNG MUNDUR + AUTO UPDATE KE LAST SPAWN)
 local spawnConn, announceConn
 local aboveSecretList = {} -- tiap item: { key, label, rank }
 local nextByTier = {}    -- [tierKey] = { animal, endClock, durationSec, active, rawName }
 local lastByTier = {}    -- [tierKey] = { animal, arrivalClock, rawName }
+local tierCycleCursor = {}
 
 local function pickSampleAnimalForTier(tierKey)
+    local matching = {}
     for _, info in ipairs(CreatureEntries) do
         if info.tier and info.tier:lower() == tierKey then
-            return info.shown or info.name, info.name
+            table.insert(matching, {
+                shown = tostring(info.shown or info.name),
+                raw = tostring(info.name or info.shown),
+            })
         end
+    end
+    if #matching > 0 then
+        local idx = ((tierCycleCursor[tierKey] or 0) % #matching) + 1
+        tierCycleCursor[tierKey] = idx
+        return matching[idx].shown, matching[idx].raw
     end
     local cap = tierKey:sub(1, 1):upper() .. tierKey:sub(2)
     return cap .. " Creature", cap
+end
+
+local function createFreshNextEntry(tierKey, nowClock, customAnimal, customRaw, customDur)
+    local shownName, rawName = customAnimal, customRaw
+    if not shownName or shownName == "" or shownName == "-" then
+        shownName, rawName = pickSampleAnimalForTier(tierKey)
+    end
+    local dur = tonumber(customDur)
+    if not dur or dur <= 0 then
+        dur = CONFIG.NEXT_SPAWN_FALLBACK_SEC
+    end
+    return {
+        animal = tostring(shownName),
+        rawName = tostring(rawName or shownName),
+        endClock = (nowClock or os.clock()) + dur,
+        durationSec = dur,
+        active = true,
+    }
 end
 
 local function rebuildAboveSecretList()
@@ -1877,16 +1905,16 @@ local function rebuildAboveSecretList()
         return a.label < b.label
     end)
 
-    for _, item in ipairs(aboveSecretList) do
-        if not nextByTier[item.key] then
-            local sampleShown, sampleRaw = pickSampleAnimalForTier(item.key)
-            nextByTier[item.key] = {
-                animal = sampleShown,
-                rawName = sampleRaw,
-                endClock = os.clock() + CONFIG.NEXT_SPAWN_FALLBACK_SEC,
-                durationSec = CONFIG.NEXT_SPAWN_FALLBACK_SEC,
-                active = true,
-            }
+    local now = os.clock()
+    for i, item in ipairs(aboveSecretList) do
+        if not nextByTier[item.key] or not nextByTier[item.key].active then
+            nextByTier[item.key] = createFreshNextEntry(
+                item.key,
+                now,
+                nil,
+                nil,
+                CONFIG.NEXT_SPAWN_FALLBACK_SEC + ((i - 1) * 15)
+            )
         end
         if not lastByTier[item.key] then
             lastByTier[item.key] = { animal = "-", rawName = "", arrivalClock = 0 }
@@ -1896,15 +1924,14 @@ end
 
 local function resetAboveSecretSlots()
     local now = os.clock()
-    for _, item in ipairs(aboveSecretList) do
-        local sampleShown, sampleRaw = pickSampleAnimalForTier(item.key)
-        nextByTier[item.key] = {
-            animal = sampleShown,
-            rawName = sampleRaw,
-            endClock = now + CONFIG.NEXT_SPAWN_FALLBACK_SEC,
-            durationSec = CONFIG.NEXT_SPAWN_FALLBACK_SEC,
-            active = true,
-        }
+    for i, item in ipairs(aboveSecretList) do
+        nextByTier[item.key] = createFreshNextEntry(
+            item.key,
+            now,
+            nil,
+            nil,
+            CONFIG.NEXT_SPAWN_FALLBACK_SEC + ((i - 1) * 15)
+        )
         lastByTier[item.key] = { animal = "-", rawName = "", arrivalClock = 0 }
     end
 end
@@ -2086,28 +2113,23 @@ do
 
     local function completeNextSpawnToLast(tKey, now)
         local nState = nextByTier[tKey]
-        if not nState or not nState.active then return end
+        if not nState then return end
 
         local completedAnimal = tostring(nState.animal or "-")
         local completedRaw = tostring(nState.rawName or "")
-        if completedAnimal ~= "-" and completedAnimal ~= "" then
-            lastByTier[tKey] = {
-                animal = completedAnimal,
-                rawName = completedRaw,
-                arrivalClock = now,
-            }
+        if completedAnimal == "" or completedAnimal == "-" then
+            completedAnimal, completedRaw = pickSampleAnimalForTier(tKey)
         end
 
+        lastByTier[tKey] = {
+            animal = completedAnimal,
+            rawName = completedRaw,
+            arrivalClock = now,
+        }
+
         if CONFIG.AUTO_RESCHEDULE_NEXT then
-            local nextShown, nextRaw = pickSampleAnimalForTier(tKey)
             local dur = tonumber(nState.durationSec) or CONFIG.NEXT_SPAWN_FALLBACK_SEC
-            nextByTier[tKey] = {
-                animal = nextShown,
-                rawName = nextRaw,
-                endClock = now + dur,
-                durationSec = dur,
-                active = true,
-            }
+            nextByTier[tKey] = createFreshNextEntry(tKey, now, nil, nil, dur)
         else
             nextByTier[tKey] = {
                 animal = "-",
@@ -2129,7 +2151,12 @@ do
             local nRow = nextSlotRows[tKey]
             local lRow = lastSlotRows[tKey]
 
-            if nState and nRow then
+            if nRow then
+                if not nState then
+                    nState = createFreshNextEntry(tKey, now, nil, nil, CONFIG.NEXT_SPAWN_FALLBACK_SEC)
+                    nextByTier[tKey] = nState
+                end
+
                 if nState.active and nState.endClock > 0 then
                     local rem = nState.endClock - now
                     if rem <= 0 then
@@ -2140,25 +2167,25 @@ do
                 end
 
                 local timeText = "-"
-                if nState.active and nState.endClock > now then
+                if nState and nState.active and nState.endClock > now then
                     timeText = formatCountdownSec(nState.endClock - now)
                 end
 
-                nRow.hewan.Text = "Hewan : " .. tostring(nState.animal or "-")
+                nRow.hewan.Text = "Hewan : " .. tostring((nState and nState.animal) or "-")
                 nRow.waktu.Text = "Waktu  : " .. timeText
-                nRow.waktu.TextColor3 = (nState.active and nState.endClock > now) and C.ACCENT_CYAN or C.MUTED
+                nRow.waktu.TextColor3 = (nState and nState.active and nState.endClock > now) and C.ACCENT_CYAN or C.MUTED
             end
 
-            if lState and lRow then
+            if lRow then
                 local lastTimeText = "-"
-                if lState.animal ~= "-" and lState.arrivalClock > 0 then
+                if lState and lState.animal and lState.animal ~= "-" and (lState.arrivalClock or 0) > 0 then
                     local elapsed = math.max(0, now - lState.arrivalClock)
                     lastTimeText = (elapsed < 0.2) and "Baru saja" or (formatCountdownSec(elapsed) .. " lalu")
                 end
 
-                lRow.hewan.Text = "Hewan : " .. tostring(lState.animal or "-")
+                lRow.hewan.Text = "Hewan : " .. tostring((lState and lState.animal) or "-")
                 lRow.waktu.Text = "Waktu  : " .. lastTimeText
-                lRow.waktu.TextColor3 = (lState.animal ~= "-") and C.SUCCESS or C.MUTED
+                lRow.waktu.TextColor3 = (lState and lState.animal and lState.animal ~= "-") and C.SUCCESS or C.MUTED
             end
         end
     end
@@ -2179,13 +2206,7 @@ do
                     if a.rank ~= b.rank then return a.rank < b.rank end
                     return a.label < b.label
                 end)
-                nextByTier[low] = {
-                    animal = "-",
-                    rawName = "",
-                    endClock = 0,
-                    durationSec = CONFIG.NEXT_SPAWN_FALLBACK_SEC,
-                    active = false,
-                }
+                nextByTier[low] = createFreshNextEntry(low, os.clock(), nil, nil, CONFIG.NEXT_SPAWN_FALLBACK_SEC)
                 lastByTier[low] = { animal = "-", rawName = "", arrivalClock = 0 }
             end
             rebuildSlotCards()
@@ -2204,8 +2225,17 @@ do
 
     if RE.SpawnAnnounce and RE.SpawnAnnounce:IsA("RemoteEvent") then
         announceConn = RE.SpawnAnnounce.OnClientEvent:Connect(function(announcedValue, etaSec)
-            local rawA = tostring(announcedValue or "")
+            local rawA = ""
+            if type(announcedValue) == "table" then
+                rawA = tostring(announcedValue.Name or announcedValue.Animal or announcedValue.Creature or announcedValue.Pet or "")
+                if not etaSec then
+                    etaSec = announcedValue.Eta or announcedValue.Countdown or announcedValue.Duration or announcedValue.Time
+                end
+            else
+                rawA = tostring(announcedValue or "")
+            end
             if rawA == "" then return end
+
             local shownA, tierA, rankA = getCreatureMeta(rawA, nil)
             local tKey = ensureTierTrackedIfAboveSecret(tierA, rankA)
             if not tKey then return end
@@ -2216,47 +2246,43 @@ do
                 dur = CONFIG.NEXT_SPAWN_FALLBACK_SEC
             end
 
-            nextByTier[tKey] = {
-                animal = shownA,
-                rawName = rawA,
-                endClock = now + dur,
-                durationSec = dur,
-                active = true,
-            }
+            nextByTier[tKey] = createFreshNextEntry(tKey, now, shownA, rawA, dur)
             updateLiveStatusRows()
         end)
     end
 
     if RE.HerdSpawn and RE.HerdSpawn:IsA("RemoteEvent") then
         spawnConn = RE.HerdSpawn.OnClientEvent:Connect(function(payload)
-            if type(payload) ~= "table" then return end
-            local rawN = tostring(payload.Name or "")
+            local rawN = ""
+            local t0Num, etaNum, cdNum = nil, nil, nil
+            if type(payload) == "table" then
+                rawN = tostring(payload.Name or payload.Animal or payload.Creature or payload.Pet or "")
+                t0Num = tonumber(payload.T0)
+                etaNum = tonumber(payload.Eta)
+                cdNum = tonumber(payload.Countdown or payload.Time or payload.Duration)
+            elseif type(payload) == "string" then
+                rawN = payload
+            end
             if rawN == "" then return end
+
             local shownN, tierN, rankN = getCreatureMeta(rawN, nil)
             local tKey = ensureTierTrackedIfAboveSecret(tierN, rankN)
             if not tKey then return end
 
             local now = os.clock()
-            local t0Num = tonumber(payload.T0)
             local serverClock = ReplicatedStorage and tonumber(ReplicatedStorage:GetAttribute("ServerClock"))
             local remSec = nil
 
             if t0Num and serverClock then
                 remSec = t0Num - serverClock
-            elseif tonumber(payload.Eta) then
-                remSec = tonumber(payload.Eta)
-            elseif tonumber(payload.Countdown) then
-                remSec = tonumber(payload.Countdown)
+            elseif etaNum then
+                remSec = etaNum
+            elseif cdNum then
+                remSec = cdNum
             end
 
-            if remSec and remSec > 0.1 then
-                nextByTier[tKey] = {
-                    animal = shownN,
-                    rawName = rawN,
-                    endClock = now + remSec,
-                    durationSec = remSec,
-                    active = true,
-                }
+            if remSec and remSec > 0.2 then
+                nextByTier[tKey] = createFreshNextEntry(tKey, now, shownN, rawN, remSec)
             else
                 nextByTier[tKey] = {
                     animal = shownN,
