@@ -426,7 +426,6 @@ local function buildCreatureDatabase()
         ["alien planet"] = 2000000000000,
     }
 
-    -- 1. Baca struktur stage resmi persis dari AnimalIndex.stages() (agar 8/8 per stage & urutan 1..18 akurat)
     local officialStages = nil
     if AnimalIndexMod and type(AnimalIndexMod.stages) == "function" then
         local okS, resS = pcall(function() return AnimalIndexMod.stages() end)
@@ -456,7 +455,6 @@ local function buildCreatureDatabase()
                 if tonumber(rRaw) then rngVal = tonumber(rRaw) end
             end
 
-            -- Daftarkan stage utama (Order 1..18), serta Scaled & Mystery (kecuali Event) ke antrean bertahap
             if stLow ~= "event" then
                 registerStageName(stName, rngVal)
             end
@@ -717,6 +715,7 @@ end
 local selectedTiers = {}
 local selectedSpecies = {}
 local sellRarities = {}
+local autoSellMode = "Rarity" -- "Rarity" atau "All"
 local autoSellRunning = false
 
 local shootRunning = false
@@ -756,7 +755,6 @@ local function computeStageTargetAim(stageIdx, stageName)
     local maxPts = getPlayerMaxScopePoints()
     local sKey = tostring(stageName or ""):lower()
 
-    -- Untuk section khusus (Mystery / Scaled), gunakan full range agar bisa menjangkau spawn di semua stage
     if sKey == "mystery" or sKey == "scaled" then
         local fullAim = math.max(1, math.floor(maxPts))
         return fullAim, 1
@@ -2191,10 +2189,12 @@ local autoPowerSwitch = createPillToggleRow(pageAuto, 4, "Auto Power")
 local autoBuyGunSwitch = createPillToggleRow(pageAuto, 5, "Auto Buy Best Gun")
 local autoEquipGunSwitch = createPillToggleRow(pageAuto, 6, "Auto Equip Best Gun")
 local autoTikiSwitch = createPillToggleRow(pageAuto, 7, "Auto Upgrade Tiki")
-local autoSellSwitch = createPillToggleRow(pageAuto, 8, "Auto Sell by Rarity")
-local sellRarityDropBtn = createActionCardButton(pageAuto, 9, "  ▼ Sell Rarity: None Selected", C.BG_CARD, C.TEXT)
+local autoSellSwitch = createPillToggleRow(pageAuto, 8, "Auto Sell (By Rarity)")
+local sellModeBtn = createActionCardButton(pageAuto, 9, "  ⟳ Sell Mode: By Rarity", C.BG_CARD, C.ACCENT_CYAN)
+sellModeBtn.TextXAlignment = Enum.TextXAlignment.Left
+local sellRarityDropBtn = createActionCardButton(pageAuto, 10, "  ▼ Sell Rarity: None Selected", C.BG_CARD, C.TEXT)
 sellRarityDropBtn.TextXAlignment = Enum.TextXAlignment.Left
-local sellRarityPanel = makeChipPanel(pageAuto, 10)
+local sellRarityPanel = makeChipPanel(pageAuto, 11)
 
 local function refreshStageTrackerDisplay()
     local totalStages = math.max(1, #OrderedStages)
@@ -2771,7 +2771,7 @@ do
         return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1
     end
     local function isMove(i)
-        return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement
+        return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType.MouseMovement
     end
 
     icon.InputBegan:Connect(function(i)
@@ -2931,67 +2931,115 @@ local function updateHeaderStatus(statusTxt, color)
     infoCard.Text = string.format("Scope Range: %s | Ter-Index: %d/%d", rangeTxt, indexedCount, TotalIndexableAnimals)
 end
 
-local function runAutoSellByRarity()
-    if getSellRarityCount() == 0 then return end
+-- ======================================================
+--  AUTO SELL PER SIKLUS (AUTO SELL ALL & AUTO SELL BY RARITY)
+-- ======================================================
+local function isSellItemLimited(itemName, frameInstance)
+    local cleanName = tostring(itemName or "")
+    if PetsMod and type(PetsMod.limited) == "function" then
+        local okL, isLim = pcall(function()
+            return PetsMod.limited({ animal = cleanName })
+        end)
+        if okL and isLim == true then
+            return true
+        end
+    end
+    local tierKey = resolveItemRarity(cleanName, frameInstance)
+    if tierKey == "scaled" or tierKey == "event" then
+        return true
+    end
+    if frameInstance then
+        local limAttr = nil
+        pcall(function() limAttr = frameInstance:GetAttribute("Limited") end)
+        if limAttr == true then return true end
+    end
+    return false
+end
+
+local function isSellItemEquipped(frameInstance)
+    if not frameInstance then return false end
+    local eqAttr = nil
+    pcall(function() eqAttr = frameInstance:GetAttribute("Equipped") end)
+    if eqAttr == true then return true end
+    return false
+end
+
+local function runAutoSellCycle()
+    if autoSellMode == "Rarity" and getSellRarityCount() == 0 then
+        return
+    end
+
     pcall(function()
+        if not (RE.EggAction and RE.EggAction:IsA("RemoteEvent")) then
+            return
+        end
+
+        if autoSellMode == "All" then
+            local sellGui = pgui:FindFirstChild("SellAnimals")
+            local listFrame = sellGui and sellGui:FindFirstChild("List", true)
+            local sellableCount = 0
+
+            if listFrame then
+                for _, child in ipairs(listFrame:GetChildren()) do
+                    if child:IsA("GuiObject") and not isSellItemEquipped(child) then
+                        local nameLbl = child:FindFirstChild("Name", true)
+                        local displayName = (nameLbl and nameLbl:IsA("TextLabel") and nameLbl.Text ~= "") and nameLbl.Text or child.Name
+                        if not isSellItemLimited(displayName, child) then
+                            sellableCount += 1
+                        end
+                    end
+                end
+            else
+                sellableCount = 1
+            end
+
+            if sellableCount > 0 then
+                RE.EggAction:FireServer("SellAll")
+                pushShotToast("Auto Sell All", "Siklus SellAll terkirim", C.SUCCESS)
+            end
+            return
+        end
+
         local soldCount = 0
         local sellGui = pgui:FindFirstChild("SellAnimals")
         local listFrame = sellGui and sellGui:FindFirstChild("List", true)
 
         if listFrame then
             for _, child in ipairs(listFrame:GetChildren()) do
-                if child:IsA("GuiObject") then
+                if child:IsA("GuiObject") and not isSellItemEquipped(child) then
                     local nameLbl = child:FindFirstChild("Name", true)
                     local displayName = (nameLbl and nameLbl:IsA("TextLabel") and nameLbl.Text ~= "") and nameLbl.Text or child.Name
                     local tierKey = resolveItemRarity(displayName, child)
 
-                    if tierKey and sellRarities[tierKey] then
+                    if tierKey and sellRarities[tierKey] and not isSellItemLimited(displayName, child) then
                         local itemId = extractNumericIdFromFrame(child)
-                        if itemId and RE.EggAction and RE.EggAction:IsA("RemoteEvent") then
+                        if itemId then
                             pcall(function() RE.EggAction:FireServer("Sell", itemId) end)
+                            soldCount += 1
+                            task.wait(0.2)
                         end
-
-                        local sellBtn = child:FindFirstChild("Button2") or child:FindFirstChild("Button") or child:FindFirstChild("SELL", true)
-                        if sellBtn and sellBtn:IsA("GuiButton") and sellBtn.Visible then
-                            fireGuiButton(sellBtn)
-                        end
-
-                        local yesBtn = child:FindFirstChild("YES", true)
-                        if yesBtn and yesBtn:IsA("GuiButton") and yesBtn.Visible then
-                            fireGuiButton(yesBtn)
-                        end
-
-                        soldCount += 1
                     end
-                end
-            end
-        end
-
-        for _, popName in ipairs({ "SellAnimalsLimitedSell", "PetsLimitedSell" }) do
-            local popGui = pgui:FindFirstChild(popName)
-            if popGui and popGui:IsA("ScreenGui") and popGui.Enabled then
-                local txtInfo = ""
-                for _, d in ipairs(popGui:GetDescendants()) do
-                    if d:IsA("TextLabel") then txtInfo = txtInfo .. " " .. d.Text:lower() end
-                end
-                local matchedPop = false
-                for rKey in pairs(sellRarities) do
-                    if txtInfo:find(rKey, 1, true) then
-                        matchedPop = true
-                        break
-                    end
-                end
-                if matchedPop then
-                    local confirmBtn = popGui:FindFirstChild("SELL", true)
-                    if confirmBtn and confirmBtn:IsA("GuiButton") then fireGuiButton(confirmBtn) end
                 end
             end
         end
 
         if soldCount > 0 then
-            pushShotToast("Auto Sell Rarity", "Menjual " .. tostring(soldCount) .. " item sesuai filter", C.SUCCESS)
+            pushShotToast("Auto Sell Rarity", "Terjual " .. tostring(soldCount) .. " item (1 siklus)", C.SUCCESS)
         end
     end)
+end
+
+local function refreshSellControlsDisplay()
+    if autoSellMode == "All" then
+        autoSellSwitch.label.Text = "Auto Sell (Sell All)"
+        sellModeBtn.Text = "  ⟳ Sell Mode: All (SellAll)"
+        sellRarityDropBtn.Visible = false
+        sellRarityPanel.Visible = false
+    else
+        autoSellSwitch.label.Text = "Auto Sell (By Rarity)"
+        sellModeBtn.Text = "  ⟳ Sell Mode: By Rarity"
+        sellRarityDropBtn.Visible = true
+    end
 end
 
 local function scanLiveHerdView()
@@ -3332,7 +3380,7 @@ end)
 
 task.spawn(function()
     while gui and gui.Parent do
-        if autoSellRunning then runAutoSellByRarity() end
+        if autoSellRunning then runAutoSellCycle() end
         task.wait(CONFIG.SELL_CHECK_INTERVAL)
     end
 end)
@@ -3350,7 +3398,6 @@ local function pickSequentialFullIndexTarget(targets)
         return nil, false
     end
 
-    -- Lewati stage yang sudah 100% ter-index (8/8 sesuai AnimalIndex.stages())
     local curIdx = math.clamp(tonumber(currentIndexStageNum) or 1, 1, #OrderedStages)
     while curIdx < #OrderedStages do
         local curName = OrderedStages[curIdx]
@@ -3606,6 +3653,12 @@ rarityDropBtn.MouseButton1Click:Connect(function()
     renderRarityChips()
 end)
 
+sellModeBtn.MouseButton1Click:Connect(function()
+    autoSellMode = (autoSellMode == "Rarity") and "All" or "Rarity"
+    refreshSellControlsDisplay()
+    renderSellRarityChips()
+end)
+
 sellRarityDropBtn.MouseButton1Click:Connect(function()
     sellRarityPanel.Visible = not sellRarityPanel.Visible
     renderSellRarityChips()
@@ -3646,7 +3699,7 @@ autoTikiSwitch.button.MouseButton1Click:Connect(function()
 end)
 
 autoSellSwitch.button.MouseButton1Click:Connect(function()
-    if not autoSellRunning and getSellRarityCount() == 0 then
+    if not autoSellRunning and autoSellMode == "Rarity" and getSellRarityCount() == 0 then
         sellRarityPanel.Visible = true
         renderSellRarityChips()
         pushShotToast("Pilih Sell Rarity", "Pilih minimal 1 rarity terlebih dahulu", C.TEXT)
@@ -3654,7 +3707,7 @@ autoSellSwitch.button.MouseButton1Click:Connect(function()
     end
     autoSellRunning = not autoSellRunning
     autoSellSwitch.setState(autoSellRunning)
-    if autoSellRunning then runAutoSellByRarity() end
+    if autoSellRunning then runAutoSellCycle() end
 end)
 
 fxSwitch.button.MouseButton1Click:Connect(function()
@@ -3670,7 +3723,7 @@ clearSelBtn.MouseButton1Click:Connect(function()
     renderAnimalList()
 end)
 
-for _, fn in ipairs({ renderRarityChips, renderSellRarityChips, renderAnimalList, refreshStageTrackerDisplay }) do
+for _, fn in ipairs({ refreshSellControlsDisplay, renderRarityChips, renderSellRarityChips, renderAnimalList, refreshStageTrackerDisplay }) do
     local ok, err = pcall(fn)
     if not ok then warn("[RAMHub] render awal gagal:", err) end
 end
