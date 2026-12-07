@@ -43,7 +43,6 @@ end)
 
 local GUI_NAME = "ShootForPetsSidebarHubUI"
 
--- CLEANUP & SAFE PARENTING
 for _, tbl in ipairs({ gEnv, _G }) do
     if type(tbl) == "table" and type(tbl.ShootForPetsShutdown) == "function" then
         pcall(tbl.ShootForPetsShutdown)
@@ -160,7 +159,6 @@ local function addStroke(inst, color, thickness)
     return s
 end
 
--- CREATURE, PETS, ANIMALINDEX & GUNSHOP DATABASES
 local TIER_RANK = {
     ["common"] = 1,
     ["uncommon"] = 2,
@@ -251,9 +249,6 @@ do
     end
 end
 
--- ======================================================
---  INDEX READER (SUMBER DATA ASLI: UnlockedAnimals + AnimalIndex)
--- ======================================================
 local indexedSet = {}
 local indexedCount = 0
 
@@ -687,7 +682,7 @@ local trackedAliveMap = {}
 local shotTargetIds = {}
 
 -- ======================================================
---  AUTO AIM SESUAI STAGE (SCOPEPOINTS + SCOPEUSE)
+--  AUTO AIM SESUAI STAGE (SINGLE RATIO VIA SCOPEUSE)
 -- ======================================================
 local function getPlayerMaxScopePoints()
     local pts = tonumber(lp and lp:GetAttribute("ScopePoints"))
@@ -724,7 +719,7 @@ local function computeStageTargetAim(stageIdx, stageName)
     end
 
     targetAim = math.clamp(targetAim, 1, math.max(1, math.floor(maxPts)))
-    local ratio = math.clamp(targetAim / math.max(1, maxPts), 0.000001, 1)
+    local ratio = math.clamp(targetAim / math.max(1, maxPts), 0, 1)
     return targetAim, ratio
 end
 
@@ -741,16 +736,11 @@ local function applyAimForStage(stageIdx, stageName, forceApply)
 
     pcall(function()
         if RE.ScopeUse and RE.ScopeUse:IsA("RemoteEvent") then
-            pcall(function() RE.ScopeUse:FireServer(ratio) end)
-            pcall(function() RE.ScopeUse:FireServer(targetAim) end)
+            RE.ScopeUse:FireServer(ratio)
         end
-        pcall(function()
-            lp:SetAttribute("ScopeUse", ratio)
-        end)
     end)
 end
 
--- BYPASS ANIMASI SCOPEZONE KHUSUS SAAT AUTO SHOOT / AUTO FULL INDEX AKTIF
 local hookedFuncs = {}
 local function hookMethodSafe(tbl, methodName, bypassWhenShooting)
     if type(tbl) ~= "table" or type(tbl[methodName]) ~= "function" then return end
@@ -1131,9 +1121,6 @@ local function getEquippedTool()
     return nil
 end
 
--- ======================================================
---  UI DESIGN (ACTIVE = HIJAU | INACTIVE = PUTIH)
--- ======================================================
 local FONT = {
     DISPLAY = Enum.Font.GothamBlack,
     BOLD = Enum.Font.GothamBold,
@@ -1191,7 +1178,6 @@ if not putGui(gui) then
     warn("[RAMHub] gagal memasang GUI ke parent mana pun")
 end
 
--- TOAST NOTIFIKASI SHOT (SPRITE SHEET ASLI ICONS.CREATURES + AUTO HILANG 2.5S)
 local toastHost
 do
     toastHost = Instance.new("Frame")
@@ -1400,7 +1386,6 @@ local function pushShotToast(titleText, subText, accentColor, metaInfo)
     end)
 end
 
--- ICON TOGGLE (TANPA TEKS TAMBAHAN) & MAIN WINDOW
 local icon, mainFrame
 do
     icon = Instance.new("ImageButton")
@@ -1436,7 +1421,6 @@ do
     addStroke(mainFrame, C.BORDER, 1.2)
 end
 
--- SIDEBAR + ANIMATED LOGO R
 local SIDE_W = 166
 local sidebar, brandArea, brandTitle, brandSub, tabHolder
 do
@@ -1597,7 +1581,6 @@ do
     sideSepLine.Parent = sidebar
 end
 
--- PING & FPS TELEMETRY UI
 local pingValLbl, fpsValLbl
 local PING_BARS, FPS_BARS = 14, 14
 local pingBars, fpsBars = {}, {}
@@ -1683,7 +1666,6 @@ do
     makeWaveTrack(57, FPS_BARS, fpsBars, C.SUCCESS, 0.5)
 end
 
--- RIGHT AREA: TOP BAR & CONTENT
 local topBar, topSubLbl, minBtn, contentHost
 do
     local rightArea = Instance.new("Frame")
@@ -1789,7 +1771,6 @@ do
     contentHost.Parent = rightArea
 end
 
--- SIDEBAR TABS
 local tabButtons = {}
 local tabPages = {}
 
@@ -2000,7 +1981,6 @@ local function makeChipPanel(parent, order)
     return panel
 end
 
--- TAB 1: MAIN
 local startShootSwitch, rarityDropBtn, rarityPanel
 local searchInput, clearSelBtn, speciesScroll
 do
@@ -2082,7 +2062,6 @@ do
     speciesPad.Parent = speciesScroll
 end
 
--- TAB 2: AUTOMATION (AUTO FULL INDEX BERTAHAP + AIM PER STAGE)
 local autoFullIndexSwitch = createPillToggleRow(pageAuto, 1, "Auto Full Index")
 
 local stageTrackerCard = Instance.new("Frame")
@@ -2176,7 +2155,6 @@ local function refreshStageTrackerDisplay()
     end
 end
 
--- TAB 3: LIVE STATUS (NEXT SPAWN COUNTDOWN + AUTO UPDATE KE LAST SPAWN)
 local spawnConn, announceConn
 local aboveSecretList = {}
 local nextByTier = {}
@@ -2654,7 +2632,6 @@ do
     end)
 end
 
--- TAB 4: MISC
 local fxSwitch = createPillToggleRow(pageMisc, 1, "Visual Peluru (Shot FX)")
 fxSwitch.setState(CONFIG.SEND_SHOT_FX)
 local infoCard = createActionCardButton(pageMisc, 2, "Scope Range Saat Ini: " .. getCurrentScopePowerText(), C.BG_CARD, C.TEXT)
@@ -2670,7 +2647,6 @@ do
     tabPages["main"].Visible = true
 end
 
--- WINDOW OPEN/CLOSE ("-") + DRAG + WATCHDOG
 do
     local isOpen = true
     local iconDragging = false
@@ -2805,7 +2781,6 @@ do
     end)
 end
 
--- PING & FPS TELEMETRY
 local telemetryConn
 do
     local function readNetworkPingMs()
@@ -2879,7 +2854,6 @@ do
     end)
 end
 
--- SCANNER & AUTO SELL
 local function updateHeaderStatus(statusTxt, color)
     local rangeTxt = getCurrentScopePowerText()
     topSubLbl.TextColor3 = color or C.TEXT
@@ -3017,7 +2991,6 @@ local function scanLiveHerdView()
     return targets
 end
 
--- RARITY DROPDOWN, SELL RARITY & SPECIES LIST
 local renderRarityChips
 local renderSellRarityChips
 local renderAnimalList
@@ -3233,7 +3206,6 @@ renderAnimalList = function()
     end
 end
 
--- LISTENER REAL-TIME SAAT INDEX BERTAMBAH
 local unlockedAttrConn = lp:GetAttributeChangedSignal("UnlockedAnimals"):Connect(function()
     refreshIndexedAnimalsCache()
     if gui and gui.Parent then
@@ -3242,7 +3214,6 @@ local unlockedAttrConn = lp:GetAttributeChangedSignal("UnlockedAnimals"):Connect
     end
 end)
 
--- AUTOMATION LOOPS
 local function stopAutoPowerNow()
     autoPowerRunning = false
     autoPowerSessionId += 1
@@ -3294,7 +3265,6 @@ task.spawn(function()
     end
 end)
 
--- PEMILIHAN TARGET BERTAHAP KETAT PER STAGE (STAGE 1 -> STAGE 2 -> ... -> STAGE 18)
 local function pickSequentialFullIndexTarget(targets)
     if #OrderedStages == 0 then
         currentIndexStageNum = 1
@@ -3308,7 +3278,6 @@ local function pickSequentialFullIndexTarget(targets)
         return nil, false
     end
 
-    -- Majukan stage pointer hanya jika stage saat ini sudah selesai penuh (done >= total)
     local curIdx = math.clamp(tonumber(currentIndexStageNum) or 1, 1, #OrderedStages)
     while curIdx < #OrderedStages do
         local curName = OrderedStages[curIdx]
@@ -3493,7 +3462,6 @@ local function runAutoShootLoop()
     end)
 end
 
--- BUTTON & SWITCH HANDLERS
 startShootSwitch.button.MouseButton1Click:Connect(function()
     shootRunning = not shootRunning
     startShootSwitch.setState(shootRunning)
