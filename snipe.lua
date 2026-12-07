@@ -222,6 +222,9 @@ end
 local CreatureDB = {}
 local CreatureEntries = {}
 local AvailableTiers = {}
+local OrderedStages = {}
+local StageOrderIndex = {}
+local StageCreaturesMap = {}
 local ScopeReachMod = nil
 local GunShopMod = nil
 local PetsMod = nil
@@ -370,48 +373,97 @@ local function getCreatureDetailFromModule(rawName)
     return safeRequire(mod)
 end
 
+local function registerStageName(stageRaw, stageOrderHint)
+    local clean = tostring(stageRaw or ""):match("^%s*(.-)%s*$")
+    if clean == "" then return nil end
+    local low = clean:lower()
+    if not StageOrderIndex[low] then
+        table.insert(OrderedStages, clean)
+        StageOrderIndex[low] = #OrderedStages
+        StageCreaturesMap[low] = {}
+    end
+    return clean
+end
+
 local function buildCreatureDatabase()
+    OrderedStages = {}
+    StageOrderIndex = {}
+    StageCreaturesMap = {}
+
     local seenTier = {}
     if sharedFolder then
         local creatures = sharedFolder:FindFirstChild("Creatures")
         local dataFolder = creatures and creatures:FindFirstChild("Data")
         local list = safeRequire(dataFolder and dataFolder:FindFirstChild("Index"))
         if type(list) == "table" then
+            local indexedEntries = {}
             for idx, entry in pairs(list) do
                 if type(entry) == "table" and entry.name then
-                    local idxNum = tonumber(idx) or 0
-                    local rawName = tostring(entry.name)
-                    local detail = getCreatureDetailFromModule(rawName)
-                    local shownName = tostring(entry.shown or (detail and detail.shown) or rawName)
-                    local tierName = tostring(entry.tier or "Common")
-                    local stageName = tostring(entry.stage or (detail and detail.stage) or "")
-                    local studVal = tonumber(detail and detail.stud)
-                    local rank = getTierRank(tierName)
-                    if rank == 0 then
-                        rank = (idxNum > 0 and math.floor(idxNum / 5) + 1 or 1)
-                    end
-                    local sortScore = (rank * 1000) + (studVal and (studVal * 100) or 0) + idxNum
-
-                    local info = {
-                        name = rawName,
-                        shown = shownName,
-                        tier = tierName,
-                        rank = rank,
-                        stage = stageName,
-                        stud = studVal,
-                        income = sortScore,
-                        hasRealIncome = false,
-                        indexOrder = idxNum,
-                    }
-                    CreatureDB[rawName:lower()] = info
-                    CreatureDB[shownName:lower()] = info
-                    table.insert(CreatureEntries, info)
-                    if not seenTier[tierName:lower()] then
-                        seenTier[tierName:lower()] = true
-                        table.insert(AvailableTiers, tierName)
-                    end
+                    table.insert(indexedEntries, { idxNum = tonumber(idx) or 0, entry = entry })
                 end
             end
+            table.sort(indexedEntries, function(a, b)
+                return a.idxNum < b.idxNum
+            end)
+
+            for _, itemObj in ipairs(indexedEntries) do
+                local idxNum = itemObj.idxNum
+                local entry = itemObj.entry
+                local rawName = tostring(entry.name)
+                local detail = getCreatureDetailFromModule(rawName)
+                local shownName = tostring(entry.shown or (detail and detail.shown) or rawName)
+                local tierName = tostring(entry.tier or "Common")
+                local stageName = tostring(entry.stage or (detail and detail.stage) or "")
+                local studVal = tonumber(detail and detail.stud)
+                local rank = getTierRank(tierName)
+                if rank == 0 then
+                    rank = (idxNum > 0 and math.floor(idxNum / 5) + 1 or 1)
+                end
+                local sortScore = (rank * 1000) + (studVal and (studVal * 100) or 0) + idxNum
+
+                local info = {
+                    name = rawName,
+                    shown = shownName,
+                    tier = tierName,
+                    rank = rank,
+                    stage = stageName,
+                    stud = studVal,
+                    income = sortScore,
+                    hasRealIncome = false,
+                    indexOrder = idxNum,
+                }
+                CreatureDB[rawName:lower()] = info
+                CreatureDB[shownName:lower()] = info
+                table.insert(CreatureEntries, info)
+
+                if stageName ~= "" then
+                    local regStage = registerStageName(stageName, idxNum)
+                    if regStage then
+                        local sKey = regStage:lower()
+                        local existsInStage = false
+                        for _, existing in ipairs(StageCreaturesMap[sKey]) do
+                            if existing.name:lower() == rawName:lower() then
+                                existsInStage = true
+                                break
+                            end
+                        end
+                        if not existsInStage then
+                            table.insert(StageCreaturesMap[sKey], info)
+                        end
+                    end
+                end
+
+                if not seenTier[tierName:lower()] then
+                    seenTier[tierName:lower()] = true
+                    table.insert(AvailableTiers, tierName)
+                end
+            end
+        end
+    end
+
+    if #OrderedStages == 0 then
+        for _, fallbackStage in ipairs({ "Meadow", "Forest", "Savanna", "Volcano", "Spooky", "Circus", "Frost" }) do
+            registerStageName(fallbackStage, 0)
         end
     end
 
@@ -439,6 +491,25 @@ end
 
 buildCreatureDatabase()
 refreshIndexedAnimalsCache()
+
+local function getStageProgressStats(stageName)
+    local clean = tostring(stageName or ""):match("^%s*(.-)%s*$")
+    if clean == "" then return 0, 0, true end
+    local sKey = clean:lower()
+    local list = StageCreaturesMap[sKey]
+    if not list or #list == 0 then
+        return 0, 0, true
+    end
+
+    local done = 0
+    local total = #list
+    for _, cInfo in ipairs(list) do
+        if isAnimalAlreadyIndexed(cInfo.name, cInfo.shown) then
+            done += 1
+        end
+    end
+    return done, total, (done >= total)
+end
 
 local function formatStudSizeLabel(studNum)
     local n = tonumber(studNum)
@@ -547,7 +618,10 @@ local sellRarities = {}
 local autoSellRunning = false
 
 local shootRunning = false
-local autoIndexRunning = false
+local autoFullIndexRunning = false
+local currentIndexStageName = OrderedStages[1] or "Stage 1"
+local currentIndexStageNum = 1
+local currentIndexStageStatus = "Menunggu"
 
 local autoPowerRunning = false
 local autoPowerSessionId = 0
@@ -565,7 +639,7 @@ local totalKills = 0
 local trackedAliveMap = {}
 local shotTargetIds = {}
 
--- BYPASS ANIMASI SCOPEZONE KHUSUS SAAT AUTO SHOOT / AUTO INDEX AKTIF
+-- BYPASS ANIMASI SCOPEZONE KHUSUS SAAT AUTO SHOOT / AUTO FULL INDEX AKTIF
 local hookedFuncs = {}
 local function hookMethodSafe(tbl, methodName, bypassWhenShooting)
     if type(tbl) ~= "table" or type(tbl[methodName]) ~= "function" then return end
@@ -573,7 +647,7 @@ local function hookMethodSafe(tbl, methodName, bypassWhenShooting)
     if hookedFuncs[orig] then return end
 
     local replacement = function(...)
-        if (shootRunning or autoIndexRunning) and bypassWhenShooting() then
+        if (shootRunning or autoFullIndexRunning) and bypassWhenShooting() then
             return
         end
         return orig(...)
@@ -1897,16 +1971,75 @@ do
     speciesPad.Parent = speciesScroll
 end
 
--- TAB 2: AUTOMATION
-local autoIndexSwitch = createPillToggleRow(pageAuto, 1, "Auto Index (Skip Terisi)")
-local autoPowerSwitch = createPillToggleRow(pageAuto, 2, "Auto Power")
-local autoBuyGunSwitch = createPillToggleRow(pageAuto, 3, "Auto Buy Best Gun")
-local autoEquipGunSwitch = createPillToggleRow(pageAuto, 4, "Auto Equip Best Gun")
-local autoTikiSwitch = createPillToggleRow(pageAuto, 5, "Auto Upgrade Tiki")
-local autoSellSwitch = createPillToggleRow(pageAuto, 6, "Auto Sell by Rarity")
-local sellRarityDropBtn = createActionCardButton(pageAuto, 7, "  ▼ Sell Rarity: None Selected", C.BG_CARD, C.TEXT)
+-- TAB 2: AUTOMATION (AUTO FULL INDEX + STAGE AKTIF DISPLAY)
+local autoFullIndexSwitch = createPillToggleRow(pageAuto, 1, "Auto Full Index")
+
+local stageTrackerCard = Instance.new("Frame")
+stageTrackerCard.Name = "AutoFullIndexStageCard"
+stageTrackerCard.LayoutOrder = 2
+stageTrackerCard.Size = UDim2.new(1, 0, 0, 44)
+stageTrackerCard.BackgroundColor3 = C.BG_INPUT
+stageTrackerCard.BorderSizePixel = 0
+stageTrackerCard.ZIndex = 104
+stageTrackerCard.Parent = pageAuto
+addCorner(stageTrackerCard, 7)
+addStroke(stageTrackerCard, C.BORDER, 1)
+
+local stageActiveLbl = Instance.new("TextLabel")
+stageActiveLbl.Size = UDim2.new(1, -16, 0, 16)
+stageActiveLbl.Position = UDim2.fromOffset(10, 4)
+stageActiveLbl.BackgroundTransparency = 1
+stageActiveLbl.Text = "Stage Aktif : - (Idle)"
+stageActiveLbl.TextColor3 = C.ACCENT_CYAN
+stageActiveLbl.Font = FONT.BOLD
+stageActiveLbl.TextSize = 9
+stageActiveLbl.TextXAlignment = Enum.TextXAlignment.Left
+stageActiveLbl.TextTruncate = Enum.TextTruncate.AtEnd
+stageActiveLbl.ZIndex = 105
+stageActiveLbl.Parent = stageTrackerCard
+
+local stageProgressLbl = Instance.new("TextLabel")
+stageProgressLbl.Size = UDim2.new(1, -16, 0, 15)
+stageProgressLbl.Position = UDim2.fromOffset(10, 21)
+stageProgressLbl.BackgroundTransparency = 1
+stageProgressLbl.Text = "Progress     : 0/0 • Urutan berurutan per stage"
+stageProgressLbl.TextColor3 = C.MUTED
+stageProgressLbl.Font = FONT.SEMI
+stageProgressLbl.TextSize = 9
+stageProgressLbl.TextXAlignment = Enum.TextXAlignment.Left
+stageProgressLbl.TextTruncate = Enum.TextTruncate.AtEnd
+stageProgressLbl.ZIndex = 105
+stageProgressLbl.Parent = stageTrackerCard
+
+local autoPowerSwitch = createPillToggleRow(pageAuto, 3, "Auto Power")
+local autoBuyGunSwitch = createPillToggleRow(pageAuto, 4, "Auto Buy Best Gun")
+local autoEquipGunSwitch = createPillToggleRow(pageAuto, 5, "Auto Equip Best Gun")
+local autoTikiSwitch = createPillToggleRow(pageAuto, 6, "Auto Upgrade Tiki")
+local autoSellSwitch = createPillToggleRow(pageAuto, 7, "Auto Sell by Rarity")
+local sellRarityDropBtn = createActionCardButton(pageAuto, 8, "  ▼ Sell Rarity: None Selected", C.BG_CARD, C.TEXT)
 sellRarityDropBtn.TextXAlignment = Enum.TextXAlignment.Left
-local sellRarityPanel = makeChipPanel(pageAuto, 8)
+local sellRarityPanel = makeChipPanel(pageAuto, 9)
+
+local function refreshStageTrackerDisplay()
+    local totalStages = math.max(1, #OrderedStages)
+    local stageNum = math.clamp(tonumber(currentIndexStageNum) or 1, 1, totalStages)
+    local stageName = tostring(currentIndexStageName or OrderedStages[stageNum] or ("Stage " .. stageNum))
+    local doneCnt, totalCnt, _ = getStageProgressStats(stageName)
+
+    if autoFullIndexRunning then
+        stageActiveLbl.Text = string.format("Stage Aktif : Stage %d/%d — %s", stageNum, totalStages, stageName)
+        stageActiveLbl.TextColor3 = C.SUCCESS
+    else
+        stageActiveLbl.Text = string.format("Stage Aktif : Stage %d/%d — %s (OFF)", stageNum, totalStages, stageName)
+        stageActiveLbl.TextColor3 = C.ACCENT_CYAN
+    end
+
+    if totalCnt > 0 then
+        stageProgressLbl.Text = string.format("Progress     : %d/%d Index • %s", doneCnt, totalCnt, currentIndexStageStatus)
+    else
+        stageProgressLbl.Text = string.format("Progress     : %s", currentIndexStageStatus)
+    end
+end
 
 -- TAB 3: LIVE STATUS (NEXT SPAWN COUNTDOWN + AUTO UPDATE KE LAST SPAWN)
 local spawnConn, announceConn
@@ -2719,8 +2852,9 @@ local function scanLiveHerdView()
                 shotTargetIds[prevId] = nil
                 totalKills += 1
                 refreshIndexedAnimalsCache()
+                refreshStageTrackerDisplay()
                 local incDisplay = (meta.isRealIncome and meta.income > 0) and ("$" .. formatShortNumber(meta.income) .. "/s") or "-"
-                local tagSub = (shotInfo.mode == "index") and "+1 Kill (Index Baru)" or "+1 Kill"
+                local tagSub = (shotInfo.mode == "full_index") and "+1 Kill (Full Index)" or "+1 Kill"
                 pushShotToast("Shot Berhasil", tagSub, C.SUCCESS, {
                     rawName = meta.rawName or shotInfo.rawName,
                     animalName = meta.name,
@@ -2969,6 +3103,7 @@ local unlockedAttrConn = lp:GetAttributeChangedSignal("UnlockedAnimals"):Connect
     refreshIndexedAnimalsCache()
     if gui and gui.Parent then
         pcall(renderAnimalList)
+        pcall(refreshStageTrackerDisplay)
     end
 end)
 
@@ -2980,7 +3115,7 @@ local function stopAutoPowerNow()
     leavePowerStation()
     renderRarityChips()
     renderAnimalList()
-    if not shootRunning and not autoIndexRunning then updateHeaderStatus("Auto Power OFF", C.TEXT) end
+    if not shootRunning and not autoFullIndexRunning then updateHeaderStatus("Auto Power OFF", C.TEXT) end
 end
 
 local function runAutoPowerLoop(sessionId)
@@ -2993,7 +3128,7 @@ local function runAutoPowerLoop(sessionId)
             if not autoPowerRunning or sessionId ~= autoPowerSessionId then break end
 
             triggerPowerX2Click(sessionId)
-            if not shootRunning and not autoIndexRunning and autoPowerRunning and sessionId == autoPowerSessionId then
+            if not shootRunning and not autoFullIndexRunning and autoPowerRunning and sessionId == autoPowerSessionId then
                 local x2State = isX2Active() and "x2 AKTIF" or "Mengisi x2..."
                 updateHeaderStatus("Auto Power (" .. x2State .. ")", C.SUCCESS)
             end
@@ -3024,48 +3159,131 @@ task.spawn(function()
     end
 end)
 
-local function pickBestUnlockedTarget(onlyUnindexed)
-    if onlyUnindexed then
-        refreshIndexedAnimalsCache()
-    end
-    local targets = scanLiveHerdView()
-    local lockedFound = false
-    local skippedIndexedCount = 0
+-- PEMILIHAN TARGET BERURUTAN PER STAGE UNTUK AUTO FULL INDEX
+local function getStageRankForCreature(stageName)
+    local low = tostring(stageName or ""):lower():match("^%s*(.-)%s*$")
+    if low == "" then return 999 end
+    return StageOrderIndex[low] or 999
+end
 
-    for _, item in ipairs(targets) do
-        local filterOk = onlyUnindexed or isTargetMatched(item.name, item.tier)
-        if filterOk and item.instance and item.instance.Parent then
-            if onlyUnindexed and isAnimalAlreadyIndexed(item.rawName, item.name) then
-                skippedIndexedCount += 1
-            else
-                if item.unlocked then
-                    return item, false, skippedIndexedCount
-                else
-                    lockedFound = true
+local function pickSequentialFullIndexTarget(targets)
+    if #OrderedStages == 0 then
+        currentIndexStageNum = 1
+        currentIndexStageName = "Default"
+        currentIndexStageStatus = "Mencari hewan kosong"
+        for _, item in ipairs(targets) do
+            if item.instance and item.instance.Parent and not isAnimalAlreadyIndexed(item.rawName, item.name) and item.unlocked then
+                return item, false
+            end
+        end
+        return nil, false
+    end
+
+    local startIdx = math.clamp(tonumber(currentIndexStageNum) or 1, 1, #OrderedStages)
+    local anyLockedStageFound = false
+    local anyWaitingSpawnStage = nil
+
+    for sIdx = startIdx, #OrderedStages do
+        local stgName = OrderedStages[sIdx]
+        local doneCnt, totalCnt, isStageDone = getStageProgressStats(stgName)
+
+        if isStageDone then
+            if sIdx == currentIndexStageNum then
+                currentIndexStageStatus = string.format("Selesai (%d/%d), lanjut stage berikut", doneCnt, totalCnt)
+            end
+        else
+            currentIndexStageNum = sIdx
+            currentIndexStageName = stgName
+
+            local foundUnlockedInStage = nil
+            local hasLockedInStage = false
+
+            for _, item in ipairs(targets) do
+                if item.instance and item.instance.Parent then
+                    local sameStage = (tostring(item.stage or ""):lower() == stgName:lower())
+                        or (totalCnt == 0 and getStageRankForCreature(item.stage) == sIdx)
+                    if sameStage and not isAnimalAlreadyIndexed(item.rawName, item.name) then
+                        if item.unlocked then
+                            foundUnlockedInStage = item
+                            break
+                        else
+                            hasLockedInStage = true
+                        end
+                    end
                 end
+            end
+
+            if foundUnlockedInStage then
+                currentIndexStageStatus = string.format("Menembak (%d/%d)", doneCnt, totalCnt)
+                return foundUnlockedInStage, false
+            end
+
+            if hasLockedInStage or not isStageUnlocked(stgName, nil) then
+                anyLockedStageFound = true
+                currentIndexStageStatus = string.format("Stage terkunci (%d/%d)", doneCnt, totalCnt)
+            elseif not anyWaitingSpawnStage then
+                anyWaitingSpawnStage = {
+                    idx = sIdx,
+                    name = stgName,
+                    done = doneCnt,
+                    total = totalCnt,
+                }
             end
         end
     end
-    return nil, lockedFound, skippedIndexedCount
+
+    if anyWaitingSpawnStage then
+        currentIndexStageNum = anyWaitingSpawnStage.idx
+        currentIndexStageName = anyWaitingSpawnStage.name
+        currentIndexStageStatus = string.format("Menunggu spawn (%d/%d)", anyWaitingSpawnStage.done, anyWaitingSpawnStage.total)
+        return nil, false
+    end
+
+    -- Jika semua stage dari awal sampai akhir sudah terisi penuh
+    local lastIdx = #OrderedStages
+    currentIndexStageNum = lastIdx
+    currentIndexStageName = OrderedStages[lastIdx]
+    currentIndexStageStatus = anyLockedStageFound and "Stage lanjutan terkunci" or "Semua Stage Lengkap"
+    return nil, anyLockedStageFound
 end
 
-local function runAutoIndexLoop()
+local function pickBestUnlockedTarget()
+    local targets = scanLiveHerdView()
+    local lockedFound = false
+    for _, item in ipairs(targets) do
+        if isTargetMatched(item.name, item.tier) and item.instance and item.instance.Parent then
+            if item.unlocked then
+                return item, false
+            else
+                lockedFound = true
+            end
+        end
+    end
+    return nil, lockedFound
+end
+
+local function runAutoFullIndexLoop()
     task.spawn(function()
         local lastUiRefresh = 0
-        while autoIndexRunning do
-            if os.clock() - lastUiRefresh >= 1.2 then
+        while autoFullIndexRunning do
+            refreshIndexedAnimalsCache()
+
+            if os.clock() - lastUiRefresh >= 1.0 then
                 lastUiRefresh = os.clock()
-                refreshIndexedAnimalsCache()
                 renderAnimalList()
+                refreshStageTrackerDisplay()
             end
 
             getEquippedTool()
 
-            local target, hasLockedOnly, skippedCount = pickBestUnlockedTarget(true)
+            local targets = scanLiveHerdView()
+            local target, hasLockedOnly = pickSequentialFullIndexTarget(targets)
+            refreshStageTrackerDisplay()
+
             if target then
                 currentLockedTarget = target
 
-                if autoIndexRunning and target.instance and target.instance.Parent then
+                if autoFullIndexRunning and target.instance and target.instance.Parent then
                     local livePos = getTargetAimPosition(target.instance)
                     if isStageUnlocked(target.stage, livePos) and not isAnimalAlreadyIndexed(target.rawName, target.name) then
                         if RE.HerdShoot then
@@ -3075,7 +3293,7 @@ local function runAutoIndexLoop()
                                 tier = target.tier,
                                 size = target.size or "Normal",
                                 variant = target.variant or "Normal",
-                                mode = "index",
+                                mode = "full_index",
                                 time = os.clock(),
                             }
                             pcall(function() RE.HerdShoot:FireServer(target.herdId, true) end)
@@ -3084,7 +3302,7 @@ local function runAutoIndexLoop()
                         if CONFIG.SEND_SHOT_FX and RE.ShotFx and livePos then
                             pcall(function() RE.ShotFx:FireServer(livePos) end)
                         end
-                        updateHeaderStatus(string.format("Index Shot [%s] %s", target.tier, target.name), C.SUCCESS)
+                        updateHeaderStatus(string.format("FullIndex [Stg %d:%s] %s", currentIndexStageNum, currentIndexStageName, target.name), C.SUCCESS)
                         scanLiveHerdView()
                     end
                 end
@@ -3092,14 +3310,16 @@ local function runAutoIndexLoop()
             else
                 currentLockedTarget = nil
                 if hasLockedOnly then
-                    updateHeaderStatus(string.format("Index: Terkunci (Skip %d)", skippedCount), C.TEXT)
+                    updateHeaderStatus(string.format("FullIndex Stg %d Terkunci", currentIndexStageNum), C.TEXT)
                 else
-                    updateHeaderStatus(string.format("Index: Semua Terisi (Skip %d)", skippedCount), C.ACCENT_CYAN)
+                    updateHeaderStatus(string.format("FullIndex Stg %d (%s)", currentIndexStageNum, currentIndexStageStatus), C.ACCENT_CYAN)
                 end
                 task.wait(0.45)
             end
         end
         currentLockedTarget = nil
+        currentIndexStageStatus = "Idle"
+        refreshStageTrackerDisplay()
     end)
 end
 
@@ -3115,7 +3335,7 @@ local function runAutoShootLoop()
 
             getEquippedTool()
 
-            local target, hasLockedOnly = pickBestUnlockedTarget(false)
+            local target, hasLockedOnly = pickBestUnlockedTarget()
             if target then
                 currentLockedTarget = target
 
@@ -3162,9 +3382,11 @@ startShootSwitch.button.MouseButton1Click:Connect(function()
     shootRunning = not shootRunning
     startShootSwitch.setState(shootRunning)
     if shootRunning then
-        if autoIndexRunning then
-            autoIndexRunning = false
-            autoIndexSwitch.setState(false)
+        if autoFullIndexRunning then
+            autoFullIndexRunning = false
+            autoFullIndexSwitch.setState(false)
+            currentIndexStageStatus = "Idle"
+            refreshStageTrackerDisplay()
         end
         totalKills = 0
         totalShots = 0
@@ -3182,24 +3404,30 @@ startShootSwitch.button.MouseButton1Click:Connect(function()
     end
 end)
 
-autoIndexSwitch.button.MouseButton1Click:Connect(function()
-    autoIndexRunning = not autoIndexRunning
-    autoIndexSwitch.setState(autoIndexRunning)
-    if autoIndexRunning then
+autoFullIndexSwitch.button.MouseButton1Click:Connect(function()
+    autoFullIndexRunning = not autoFullIndexRunning
+    autoFullIndexSwitch.setState(autoFullIndexRunning)
+    if autoFullIndexRunning then
         if shootRunning then
             shootRunning = false
             startShootSwitch.setState(false)
         end
+        currentIndexStageNum = 1
+        currentIndexStageName = OrderedStages[1] or "Stage 1"
+        currentIndexStageStatus = "Memulai dari Stage 1"
         refreshIndexedAnimalsCache()
         shotTargetIds = {}
         renderAnimalList()
-        updateHeaderStatus("Auto Index ON", C.SUCCESS)
-        pushShotToast("Auto Index", "Menembak hewan kosong & skip yang terisi", C.SUCCESS)
-        runAutoIndexLoop()
+        refreshStageTrackerDisplay()
+        updateHeaderStatus(string.format("Auto Full Index (Stage 1: %s)", currentIndexStageName), C.SUCCESS)
+        pushShotToast("Auto Full Index", "Berurutan per stage: Stage 1 -> seterusnya", C.SUCCESS)
+        runAutoFullIndexLoop()
     else
         currentLockedTarget = nil
         shotTargetIds = {}
-        updateHeaderStatus("Auto Index OFF", C.TEXT)
+        currentIndexStageStatus = "Idle"
+        refreshStageTrackerDisplay()
+        updateHeaderStatus("Auto Full Index OFF", C.TEXT)
     end
 end)
 
@@ -3272,7 +3500,7 @@ clearSelBtn.MouseButton1Click:Connect(function()
     renderAnimalList()
 end)
 
-for _, fn in ipairs({ renderRarityChips, renderSellRarityChips, renderAnimalList }) do
+for _, fn in ipairs({ renderRarityChips, renderSellRarityChips, renderAnimalList, refreshStageTrackerDisplay }) do
     local ok, err = pcall(fn)
     if not ok then warn("[RAMHub] render awal gagal:", err) end
 end
@@ -3281,7 +3509,7 @@ for _, tbl in ipairs({ gEnv, _G }) do
     if type(tbl) == "table" then
         tbl.ShootForPetsShutdown = function()
             shootRunning = false
-            autoIndexRunning = false
+            autoFullIndexRunning = false
             autoPowerRunning = false
             autoPowerSessionId += 1
             autoBuyGunEnabled = false
