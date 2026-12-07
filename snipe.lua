@@ -167,16 +167,17 @@ local TIER_RANK = {
     ["legendary"] = 5,
     ["mythic"] = 6,
     ["mythical"] = 6,
-    ["divine"] = 7,
-    ["godly"] = 7,
-    ["secret"] = 8,
-    ["mystery"] = 9,
-    ["cosmic"] = 10,
-    ["eternal"] = 11,
-    ["ethereal"] = 12,
-    ["infinity"] = 13,
-    ["scaled"] = 14,
-    ["event"] = 15,
+    ["ancient"] = 7,
+    ["divine"] = 8,
+    ["godly"] = 8,
+    ["secret"] = 9,
+    ["mystery"] = 10,
+    ["cosmic"] = 11,
+    ["eternal"] = 12,
+    ["ethereal"] = 13,
+    ["infinity"] = 14,
+    ["scaled"] = 15,
+    ["event"] = 16,
 }
 
 local KNOWN_NON_ABOVE_SECRET = {
@@ -187,13 +188,14 @@ local KNOWN_NON_ABOVE_SECRET = {
     ["legendary"] = true,
     ["mythic"] = true,
     ["mythical"] = true,
+    ["ancient"] = true,
     ["divine"] = true,
     ["godly"] = true,
     ["secret"] = true,
     ["unknown"] = true,
 }
 
-local SECRET_RANK = 8
+local SECRET_RANK = 9
 local nextDynamicAboveRank = 20
 
 local function getTierRank(tierName)
@@ -226,6 +228,8 @@ local OrderedStages = {}
 local StageOrderIndex = {}
 local StageRangeMap = {}
 local StageCreaturesMap = {}
+local AnimalIndexSectionMap = {}
+local TotalIndexableAnimals = 0
 local ScopeReachMod = nil
 local GunShopMod = nil
 local PetsMod = nil
@@ -301,6 +305,11 @@ local function refreshIndexedAnimalsCache()
                     if not nextSet[low] then
                         nextSet[low] = true
                         count += 1
+                    end
+                    local info = CreatureDB[low]
+                    if info then
+                        if info.name then nextSet[info.name:lower()] = true end
+                        if info.shown then nextSet[info.shown:lower()] = true end
                     end
                 end
             end
@@ -393,46 +402,87 @@ local function buildCreatureDatabase()
     StageOrderIndex = {}
     StageRangeMap = {}
     StageCreaturesMap = {}
+    AnimalIndexSectionMap = {}
+    TotalIndexableAnimals = 0
 
-    local canonicalStages = {
-        { idx = 1, name = "Farm", range = 0 },
-        { idx = 2, name = "Forest", range = 25 },
-        { idx = 3, name = "Savanna", range = 750 },
-        { idx = 4, name = "Jungle", range = 3000 },
-        { idx = 5, name = "Desert", range = 15000 },
-        { idx = 6, name = "Snow", range = 50000 },
-        { idx = 7, name = "Swamp", range = 200000 },
-        { idx = 8, name = "Ocean", range = 750000 },
-        { idx = 9, name = "Deep Sea", range = 2500000 },
-        { idx = 10, name = "Dino", range = 10000000 },
-        { idx = 11, name = "Circus", range = 40000000 },
-        { idx = 12, name = "Spooky", range = 200000000 },
-        { idx = 13, name = "Volcano", range = 750000000 },
-        { idx = 14, name = "Sakura", range = 3000000000 },
-        { idx = 15, name = "Robot City", range = 15000000000 },
-        { idx = 16, name = "Kingdom", range = 75000000000 },
-        { idx = 17, name = "Myth", range = 300000000000 },
-        { idx = 18, name = "Alien Planet", range = 2000000000000 },
+    local canonicalRangeByName = {
+        ["farm"] = 0,
+        ["forest"] = 25,
+        ["savanna"] = 750,
+        ["jungle"] = 3000,
+        ["desert"] = 15000,
+        ["snow"] = 50000,
+        ["swamp"] = 200000,
+        ["ocean"] = 750000,
+        ["deep sea"] = 2500000,
+        ["dino"] = 10000000,
+        ["circus"] = 40000000,
+        ["spooky"] = 200000000,
+        ["volcano"] = 750000000,
+        ["sakura"] = 3000000000,
+        ["robot city"] = 15000000000,
+        ["kingdom"] = 75000000000,
+        ["myth"] = 300000000000,
+        ["alien planet"] = 2000000000000,
     }
 
-    for i = 1, #canonicalStages do
-        local st = canonicalStages[i]
-        local rngVal = st.range
-        if ScopeReachMod then
-            if type(ScopeReachMod.StageRange) == "table" then
-                local rRaw = ScopeReachMod.StageRange[st.idx] or ScopeReachMod.StageRange[tostring(st.idx)]
+    -- 1. Baca struktur stage resmi persis dari AnimalIndex.stages() (agar 8/8 per stage & urutan 1..18 akurat)
+    local officialStages = nil
+    if AnimalIndexMod and type(AnimalIndexMod.stages) == "function" then
+        local okS, resS = pcall(function() return AnimalIndexMod.stages() end)
+        if okS and type(resS) == "table" and #resS > 0 then
+            officialStages = resS
+        end
+    end
+
+    if officialStages then
+        local sortedOfficial = {}
+        for _, stObj in ipairs(officialStages) do
+            if type(stObj) == "table" and stObj.Name then
+                table.insert(sortedOfficial, stObj)
+            end
+        end
+        table.sort(sortedOfficial, function(a, b)
+            return (tonumber(a.Order) or 999) < (tonumber(b.Order) or 999)
+        end)
+
+        for _, stObj in ipairs(sortedOfficial) do
+            local stName = tostring(stObj.Name)
+            local stLow = stName:lower()
+            local ordNum = tonumber(stObj.Order) or 0
+            local rngVal = canonicalRangeByName[stLow]
+            if ScopeReachMod and type(ScopeReachMod.StageRange) == "table" and ordNum >= 1 and ordNum <= 18 then
+                local rRaw = ScopeReachMod.StageRange[ordNum] or ScopeReachMod.StageRange[tostring(ordNum)]
                 if tonumber(rRaw) then rngVal = tonumber(rRaw) end
             end
-            local stName = st.name
-            if type(ScopeReachMod.stageName) == "function" then
-                local okN, nRes = pcall(function() return ScopeReachMod.stageName(st.idx) end)
-                if okN and type(nRes) == "string" and nRes ~= "" and not nRes:match("^Stage%s+%d+$") then
-                    stName = nRes
+
+            -- Daftarkan stage utama (Order 1..18), serta Scaled & Mystery (kecuali Event) ke antrean bertahap
+            if stLow ~= "event" then
+                registerStageName(stName, rngVal)
+            end
+
+            if type(stObj.Animals) == "table" then
+                for _, aItem in ipairs(stObj.Animals) do
+                    if type(aItem) == "table" and aItem.name then
+                        local rawA = tostring(aItem.name)
+                        local shownA = tostring(aItem.shown or rawA)
+                        AnimalIndexSectionMap[rawA:lower()] = stName
+                        AnimalIndexSectionMap[shownA:lower()] = stName
+                        if stLow ~= "event" then
+                            TotalIndexableAnimals += 1
+                        end
+                    end
                 end
             end
-            registerStageName(stName, rngVal)
-        else
-            registerStageName(st.name, rngVal)
+        end
+    else
+        local fallbackStageList = {
+            "Farm", "Forest", "Savanna", "Jungle", "Desert", "Snow",
+            "Swamp", "Ocean", "Deep Sea", "Dino", "Circus", "Spooky",
+            "Volcano", "Sakura", "Robot City", "Kingdom", "Myth", "Alien Planet"
+        }
+        for _, stName in ipairs(fallbackStageList) do
+            registerStageName(stName, canonicalRangeByName[stName:lower()] or 0)
         end
     end
 
@@ -459,7 +509,8 @@ local function buildCreatureDatabase()
                 local detail = getCreatureDetailFromModule(rawName)
                 local shownName = tostring(entry.shown or (detail and detail.shown) or rawName)
                 local tierName = tostring(entry.tier or "Common")
-                local stageName = tostring(entry.stage or (detail and detail.stage) or "")
+                local physicalStage = tostring(entry.stage or (detail and detail.stage) or "")
+                local indexSection = AnimalIndexSectionMap[rawName:lower()] or AnimalIndexSectionMap[shownName:lower()] or physicalStage
                 local studVal = tonumber(detail and detail.stud)
                 local rank = getTierRank(tierName)
                 if rank == 0 then
@@ -472,7 +523,8 @@ local function buildCreatureDatabase()
                     shown = shownName,
                     tier = tierName,
                     rank = rank,
-                    stage = stageName,
+                    stage = physicalStage,
+                    indexSection = indexSection,
                     stud = studVal,
                     income = sortScore,
                     hasRealIncome = false,
@@ -482,20 +534,17 @@ local function buildCreatureDatabase()
                 CreatureDB[shownName:lower()] = info
                 table.insert(CreatureEntries, info)
 
-                if stageName ~= "" then
-                    local regStage = registerStageName(stageName, nil)
-                    if regStage then
-                        local sKey = regStage:lower()
-                        local existsInStage = false
-                        for _, existing in ipairs(StageCreaturesMap[sKey]) do
-                            if existing.name:lower() == rawName:lower() then
-                                existsInStage = true
-                                break
-                            end
+                local secKey = tostring(indexSection or ""):lower()
+                if secKey ~= "" and StageCreaturesMap[secKey] then
+                    local existsInStage = false
+                    for _, existing in ipairs(StageCreaturesMap[secKey]) do
+                        if existing.name:lower() == rawName:lower() then
+                            existsInStage = true
+                            break
                         end
-                        if not existsInStage then
-                            table.insert(StageCreaturesMap[sKey], info)
-                        end
+                    end
+                    if not existsInStage then
+                        table.insert(StageCreaturesMap[secKey], info)
                     end
                 end
 
@@ -507,9 +556,13 @@ local function buildCreatureDatabase()
         end
     end
 
+    if TotalIndexableAnimals <= 0 then
+        TotalIndexableAnimals = #CreatureEntries
+    end
+
     local defaultTiers = {
         "Common", "Uncommon", "Rare", "Epic", "Legendary",
-        "Mythic", "Divine", "Secret", "Mystery", "Cosmic",
+        "Mythic", "Ancient", "Divine", "Secret", "Mystery", "Cosmic",
         "Eternal", "Ethereal", "Infinity", "Scaled"
     }
     for _, tName in ipairs(defaultTiers) do
@@ -548,7 +601,16 @@ local function getStageProgressStats(stageName)
             done += 1
         end
     end
-    return done, total, (done >= total)
+
+    local modComplete = false
+    if AnimalIndexMod and type(AnimalIndexMod.complete) == "function" then
+        local okC, resC = pcall(function() return AnimalIndexMod.complete(lp, clean) end)
+        if okC and resC == true then
+            modComplete = true
+        end
+    end
+
+    return done, total, (done >= total or modComplete)
 end
 
 local function formatStudSizeLabel(studNum)
@@ -693,6 +755,13 @@ end
 local function computeStageTargetAim(stageIdx, stageName)
     local maxPts = getPlayerMaxScopePoints()
     local sKey = tostring(stageName or ""):lower()
+
+    -- Untuk section khusus (Mystery / Scaled), gunakan full range agar bisa menjangkau spawn di semua stage
+    if sKey == "mystery" or sKey == "scaled" then
+        local fullAim = math.max(1, math.floor(maxPts))
+        return fullAim, 1
+    end
+
     local curRange = tonumber(StageRangeMap[sKey]) or 0
     local nextRange = nil
 
@@ -1155,6 +1224,7 @@ local TIER_COLORS = {
     ["epic"] = Color3.fromRGB(192, 132, 252),
     ["legendary"] = Color3.fromRGB(250, 204, 21),
     ["mythic"] = Color3.fromRGB(248, 113, 113),
+    ["ancient"] = Color3.fromRGB(251, 191, 36),
     ["divine"] = Color3.fromRGB(125, 211, 252),
     ["secret"] = Color3.fromRGB(244, 114, 182),
     ["mystery"] = Color3.fromRGB(251, 146, 60),
@@ -2701,7 +2771,7 @@ do
         return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1
     end
     local function isMove(i)
-        return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType.MouseMovement
+        return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement
     end
 
     icon.InputBegan:Connect(function(i)
@@ -2858,7 +2928,7 @@ local function updateHeaderStatus(statusTxt, color)
     local rangeTxt = getCurrentScopePowerText()
     topSubLbl.TextColor3 = color or C.TEXT
     topSubLbl.Text = string.format("%s • Kills: %d • Idx: %d • %s", statusTxt, totalKills, indexedCount, rangeTxt)
-    infoCard.Text = string.format("Scope Range: %s | Ter-Index: %d/%d", rangeTxt, indexedCount, #CreatureEntries)
+    infoCard.Text = string.format("Scope Range: %s | Ter-Index: %d/%d", rangeTxt, indexedCount, TotalIndexableAnimals)
 end
 
 local function runAutoSellByRarity()
@@ -2936,6 +3006,8 @@ local function scanLiveHerdView()
         if herdId then
             local shownName, tierName, rank, stageName, incomeVal, isRealIncome, sizeText, variantText = getCreatureMeta(model.Name, model)
             local alreadyIndexed = isAnimalAlreadyIndexed(model.Name, shownName)
+            local dbInfo = CreatureDB[model.Name:lower()] or CreatureDB[shownName:lower()]
+            local idxSec = (dbInfo and dbInfo.indexSection) or AnimalIndexSectionMap[model.Name:lower()] or stageName
             currentMap[herdId] = {
                 rawName = model.Name, name = shownName, tier = tierName, income = incomeVal,
                 isRealIncome = isRealIncome, size = sizeText, variant = variantText,
@@ -2946,7 +3018,7 @@ local function scanLiveHerdView()
 
             table.insert(targets, {
                 herdId = herdId, rawName = model.Name, name = shownName, tier = tierName, rank = rank,
-                stage = stageName, income = incomeVal, isRealIncome = isRealIncome,
+                stage = stageName, indexSection = idxSec, income = incomeVal, isRealIncome = isRealIncome,
                 size = sizeText, variant = variantText,
                 unlocked = unlocked, indexed = alreadyIndexed, pos = pos, instance = model,
             })
@@ -3278,6 +3350,7 @@ local function pickSequentialFullIndexTarget(targets)
         return nil, false
     end
 
+    -- Lewati stage yang sudah 100% ter-index (8/8 sesuai AnimalIndex.stages())
     local curIdx = math.clamp(tonumber(currentIndexStageNum) or 1, 1, #OrderedStages)
     while curIdx < #OrderedStages do
         local curName = OrderedStages[curIdx]
@@ -3303,11 +3376,13 @@ local function pickSequentialFullIndexTarget(targets)
 
     local foundInActiveStage = nil
     local hasLockedInActiveStage = false
+    local activeLow = activeStageName:lower()
 
     for _, item in ipairs(targets) do
         if item.instance and item.instance.Parent then
-            local sameStage = (tostring(item.stage or ""):lower() == activeStageName:lower())
-            if sameStage and not isAnimalAlreadyIndexed(item.rawName, item.name) then
+            local itemSec = tostring(item.indexSection or item.stage or ""):lower()
+            local sameSection = (itemSec == activeLow)
+            if sameSection and not isAnimalAlreadyIndexed(item.rawName, item.name) then
                 if item.unlocked then
                     foundInActiveStage = item
                     break
@@ -3323,7 +3398,7 @@ local function pickSequentialFullIndexTarget(targets)
         return foundInActiveStage, false
     end
 
-    if hasLockedInActiveStage or not isStageUnlocked(activeStageName, nil) then
+    if hasLockedInActiveStage or (activeLow ~= "mystery" and activeLow ~= "scaled" and not isStageUnlocked(activeStageName, nil)) then
         currentIndexStageStatus = string.format("Stage terkunci (%d/%d)", doneCnt, totalCnt)
         return nil, true
     end
