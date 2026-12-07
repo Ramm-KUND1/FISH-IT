@@ -158,7 +158,7 @@ local function addStroke(inst, color, thickness)
     return s
 end
 
--- CREATURE, PETS & GUNSHOP DATABASES
+-- CREATURE, PETS, ANIMALINDEX & GUNSHOP DATABASES
 local TIER_RANK = {
     ["common"] = 1,
     ["uncommon"] = 2,
@@ -225,6 +225,7 @@ local AvailableTiers = {}
 local ScopeReachMod = nil
 local GunShopMod = nil
 local PetsMod = nil
+local AnimalIndexMod = nil
 local IconsMod = nil
 local GunCatalog = {}
 
@@ -233,6 +234,7 @@ if sharedFolder then
     ScopeReachMod = safeRequire(sharedFolder:FindFirstChild("ScopeReach"))
     GunShopMod = safeRequire(sharedFolder:FindFirstChild("GunShop"))
     PetsMod = safeRequire(sharedFolder:FindFirstChild("Pets"))
+    AnimalIndexMod = safeRequire(sharedFolder:FindFirstChild("AnimalIndex"))
 end
 
 do
@@ -241,6 +243,82 @@ do
     if client then
         IconsMod = safeRequire(client:FindFirstChild("Icons"))
     end
+end
+
+-- ======================================================
+--  INDEX READER (SUMBER DATA ASLI: UnlockedAnimals + AnimalIndex)
+-- ======================================================
+local indexedSet = {}
+local indexedCount = 0
+
+local function refreshIndexedAnimalsCache()
+    local nextSet = {}
+    local count = 0
+
+    local attrName = "UnlockedAnimals"
+    if AnimalIndexMod and type(AnimalIndexMod.Attribute) == "string" and AnimalIndexMod.Attribute ~= "" then
+        attrName = AnimalIndexMod.Attribute
+    end
+
+    local rawStr = ""
+    pcall(function()
+        rawStr = tostring(lp:GetAttribute(attrName) or lp:GetAttribute("UnlockedAnimals") or "")
+    end)
+
+    for token in rawStr:gmatch("[^,;|]+") do
+        local clean = token:match("^%s*(.-)%s*$")
+        if clean and clean ~= "" then
+            local low = clean:lower()
+            if not nextSet[low] then
+                nextSet[low] = true
+                count += 1
+            end
+            local info = CreatureDB[low]
+            if info then
+                if info.name and not nextSet[info.name:lower()] then
+                    nextSet[info.name:lower()] = true
+                end
+                if info.shown and not nextSet[info.shown:lower()] then
+                    nextSet[info.shown:lower()] = true
+                end
+            end
+        end
+    end
+
+    if AnimalIndexMod and type(AnimalIndexMod.unlocked) == "function" then
+        local okU, resU = pcall(function() return AnimalIndexMod.unlocked(lp) end)
+        if okU and type(resU) == "table" then
+            for k, v in pairs(resU) do
+                local nameKey = nil
+                if type(k) == "string" and v == true then
+                    nameKey = k
+                elseif type(v) == "string" then
+                    nameKey = v
+                end
+                if nameKey and nameKey ~= "" then
+                    local low = nameKey:lower()
+                    if not nextSet[low] then
+                        nextSet[low] = true
+                        count += 1
+                    end
+                end
+            end
+        end
+    end
+
+    indexedSet = nextSet
+    indexedCount = count
+    return indexedCount
+end
+
+local function isAnimalAlreadyIndexed(rawName, shownName)
+    if rawName and rawName ~= "" and indexedSet[tostring(rawName):lower()] then
+        return true
+    end
+    if shownName and shownName ~= "" and indexedSet[tostring(shownName):lower()] then
+        return true
+    end
+    return false
 end
 
 local function buildGunCatalog()
@@ -360,6 +438,7 @@ local function buildCreatureDatabase()
 end
 
 buildCreatureDatabase()
+refreshIndexedAnimalsCache()
 
 local function formatStudSizeLabel(studNum)
     local n = tonumber(studNum)
@@ -468,6 +547,7 @@ local sellRarities = {}
 local autoSellRunning = false
 
 local shootRunning = false
+local autoIndexRunning = false
 
 local autoPowerRunning = false
 local autoPowerSessionId = 0
@@ -485,7 +565,7 @@ local totalKills = 0
 local trackedAliveMap = {}
 local shotTargetIds = {}
 
--- BYPASS ANIMASI SCOPEZONE KHUSUS SAAT AUTO SHOOT AKTIF
+-- BYPASS ANIMASI SCOPEZONE KHUSUS SAAT AUTO SHOOT / AUTO INDEX AKTIF
 local hookedFuncs = {}
 local function hookMethodSafe(tbl, methodName, bypassWhenShooting)
     if type(tbl) ~= "table" or type(tbl[methodName]) ~= "function" then return end
@@ -493,7 +573,7 @@ local function hookMethodSafe(tbl, methodName, bypassWhenShooting)
     if hookedFuncs[orig] then return end
 
     local replacement = function(...)
-        if shootRunning and bypassWhenShooting() then
+        if (shootRunning or autoIndexRunning) and bypassWhenShooting() then
             return
         end
         return orig(...)
@@ -1818,20 +1898,21 @@ do
 end
 
 -- TAB 2: AUTOMATION
-local autoPowerSwitch = createPillToggleRow(pageAuto, 1, "Auto Power")
-local autoBuyGunSwitch = createPillToggleRow(pageAuto, 2, "Auto Buy Best Gun")
-local autoEquipGunSwitch = createPillToggleRow(pageAuto, 3, "Auto Equip Best Gun")
-local autoTikiSwitch = createPillToggleRow(pageAuto, 4, "Auto Upgrade Tiki")
-local autoSellSwitch = createPillToggleRow(pageAuto, 5, "Auto Sell by Rarity")
-local sellRarityDropBtn = createActionCardButton(pageAuto, 6, "  ▼ Sell Rarity: None Selected", C.BG_CARD, C.TEXT)
+local autoIndexSwitch = createPillToggleRow(pageAuto, 1, "Auto Index (Skip Terisi)")
+local autoPowerSwitch = createPillToggleRow(pageAuto, 2, "Auto Power")
+local autoBuyGunSwitch = createPillToggleRow(pageAuto, 3, "Auto Buy Best Gun")
+local autoEquipGunSwitch = createPillToggleRow(pageAuto, 4, "Auto Equip Best Gun")
+local autoTikiSwitch = createPillToggleRow(pageAuto, 5, "Auto Upgrade Tiki")
+local autoSellSwitch = createPillToggleRow(pageAuto, 6, "Auto Sell by Rarity")
+local sellRarityDropBtn = createActionCardButton(pageAuto, 7, "  ▼ Sell Rarity: None Selected", C.BG_CARD, C.TEXT)
 sellRarityDropBtn.TextXAlignment = Enum.TextXAlignment.Left
-local sellRarityPanel = makeChipPanel(pageAuto, 7)
+local sellRarityPanel = makeChipPanel(pageAuto, 8)
 
--- TAB 3: LIVE STATUS (LANGSUNG MUNCUL HEWAN + HITUNG MUNDUR + AUTO UPDATE KE LAST SPAWN)
+-- TAB 3: LIVE STATUS (NEXT SPAWN COUNTDOWN + AUTO UPDATE KE LAST SPAWN)
 local spawnConn, announceConn
-local aboveSecretList = {} -- tiap item: { key, label, rank }
-local nextByTier = {}    -- [tierKey] = { animal, endClock, durationSec, active, rawName }
-local lastByTier = {}    -- [tierKey] = { animal, arrivalClock, rawName }
+local aboveSecretList = {}
+local nextByTier = {}
+local lastByTier = {}
 local tierCycleCursor = {}
 
 local function pickSampleAnimalForTier(tierKey)
@@ -1990,8 +2071,8 @@ do
     local nextCard, nextTitleLbl = createSectionCard("NextSpawnSectionCard", 2, "NEXT SPAWN", C.ACCENT_CYAN)
     local lastCard, lastTitleLbl = createSectionCard("LastSpawnSectionCard", 3, "LAST SPAWN", C.SUCCESS)
 
-    local nextSlotRows = {} -- [tierKey] = { hewan, rarity, waktu, spacer }
-    local lastSlotRows = {} -- [tierKey] = { hewan, rarity, waktu, spacer }
+    local nextSlotRows = {}
+    local lastSlotRows = {}
 
     local function buildTierSlotBlock(parentCard, tierItem, baseOrder, targetMap)
         local items = {}
@@ -2534,8 +2615,8 @@ end
 local function updateHeaderStatus(statusTxt, color)
     local rangeTxt = getCurrentScopePowerText()
     topSubLbl.TextColor3 = color or C.TEXT
-    topSubLbl.Text = string.format("%s • Kills: %d • %s", statusTxt, totalKills, rangeTxt)
-    infoCard.Text = "Scope Range Saat Ini: " .. rangeTxt
+    topSubLbl.Text = string.format("%s • Kills: %d • Idx: %d • %s", statusTxt, totalKills, indexedCount, rangeTxt)
+    infoCard.Text = string.format("Scope Range: %s | Ter-Index: %d/%d", rangeTxt, indexedCount, #CreatureEntries)
 end
 
 local function runAutoSellByRarity()
@@ -2612,9 +2693,11 @@ local function scanLiveHerdView()
         pcall(function() herdId = tonumber(model:GetAttribute("HerdId")) end)
         if herdId then
             local shownName, tierName, rank, stageName, incomeVal, isRealIncome, sizeText, variantText = getCreatureMeta(model.Name, model)
+            local alreadyIndexed = isAnimalAlreadyIndexed(model.Name, shownName)
             currentMap[herdId] = {
                 rawName = model.Name, name = shownName, tier = tierName, income = incomeVal,
                 isRealIncome = isRealIncome, size = sizeText, variant = variantText,
+                indexed = alreadyIndexed,
             }
             local pos = getTargetAimPosition(model)
             local unlocked = isStageUnlocked(stageName, pos)
@@ -2623,7 +2706,7 @@ local function scanLiveHerdView()
                 herdId = herdId, rawName = model.Name, name = shownName, tier = tierName, rank = rank,
                 stage = stageName, income = incomeVal, isRealIncome = isRealIncome,
                 size = sizeText, variant = variantText,
-                unlocked = unlocked, pos = pos, instance = model,
+                unlocked = unlocked, indexed = alreadyIndexed, pos = pos, instance = model,
             })
         end
     end
@@ -2635,8 +2718,10 @@ local function scanLiveHerdView()
             if shotInfo and (now - shotInfo.time) <= 5 then
                 shotTargetIds[prevId] = nil
                 totalKills += 1
+                refreshIndexedAnimalsCache()
                 local incDisplay = (meta.isRealIncome and meta.income > 0) and ("$" .. formatShortNumber(meta.income) .. "/s") or "-"
-                pushShotToast("Shot Berhasil", "+1 Kill", C.SUCCESS, {
+                local tagSub = (shotInfo.mode == "index") and "+1 Kill (Index Baru)" or "+1 Kill"
+                pushShotToast("Shot Berhasil", tagSub, C.SUCCESS, {
                     rawName = meta.rawName or shotInfo.rawName,
                     animalName = meta.name,
                     rarity = meta.tier,
@@ -2795,6 +2880,7 @@ renderAnimalList = function()
         if child:IsA("TextButton") or child:IsA("TextLabel") then child:Destroy() end
     end
 
+    refreshIndexedAnimalsCache()
     local targets = scanLiveHerdView()
     local grouped = {}
     local uniqueList = {}
@@ -2803,8 +2889,9 @@ renderAnimalList = function()
         local key = item.name:lower()
         if not grouped[key] then
             grouped[key] = {
-                name = item.name, key = key, tier = item.tier, rank = item.rank,
-                income = item.income, isRealIncome = item.isRealIncome, unlocked = item.unlocked, count = 0,
+                name = item.name, rawName = item.rawName, key = key, tier = item.tier, rank = item.rank,
+                income = item.income, isRealIncome = item.isRealIncome, unlocked = item.unlocked,
+                indexed = item.indexed, count = 0,
             }
             table.insert(uniqueList, grouped[key])
         end
@@ -2829,6 +2916,7 @@ renderAnimalList = function()
             shown += 1
             local isSel = selectedSpecies[entry.key] ~= nil
             local lockTag = entry.unlocked and "" or " [LOCKED]"
+            local idxTag = entry.indexed and " [IDX✓]" or " [KOSONG]"
             local rateTag = (entry.isRealIncome and entry.income > 0) and (" [$" .. formatShortNumber(entry.income) .. "/s]") or ""
             local bestBadge = (idx == 1 and entry.unlocked) and " ★BEST" or ""
 
@@ -2836,7 +2924,7 @@ renderAnimalList = function()
             row.LayoutOrder = idx
             row.Size = UDim2.new(1, 0, 0, 22)
             row.BackgroundColor3 = isSel and C.ACTIVE_GREEN or C.BG_CARD
-            row.Text = string.format(" %s [%s] %s%s (x%d)%s%s", isSel and "[✓]" or "[  ]", entry.tier, entry.name, rateTag, entry.count, bestBadge, lockTag)
+            row.Text = string.format(" %s [%s] %s%s (x%d)%s%s%s", isSel and "[✓]" or "[  ]", entry.tier, entry.name, rateTag, entry.count, idxTag, bestBadge, lockTag)
             row.TextColor3 = not entry.unlocked and C.LOCKED_TXT or (isSel and C.TEXT or (TIER_COLORS[entry.tier:lower()] or C.TEXT))
             row.Font = isSel and FONT.BOLD or FONT.SEMI
             row.TextSize = 9
@@ -2876,6 +2964,14 @@ renderAnimalList = function()
     end
 end
 
+-- LISTENER REAL-TIME SAAT INDEX BERTAMBAH
+local unlockedAttrConn = lp:GetAttributeChangedSignal("UnlockedAnimals"):Connect(function()
+    refreshIndexedAnimalsCache()
+    if gui and gui.Parent then
+        pcall(renderAnimalList)
+    end
+end)
+
 -- AUTOMATION LOOPS
 local function stopAutoPowerNow()
     autoPowerRunning = false
@@ -2884,7 +2980,7 @@ local function stopAutoPowerNow()
     leavePowerStation()
     renderRarityChips()
     renderAnimalList()
-    if not shootRunning then updateHeaderStatus("Auto Power OFF", C.TEXT) end
+    if not shootRunning and not autoIndexRunning then updateHeaderStatus("Auto Power OFF", C.TEXT) end
 end
 
 local function runAutoPowerLoop(sessionId)
@@ -2897,7 +2993,7 @@ local function runAutoPowerLoop(sessionId)
             if not autoPowerRunning or sessionId ~= autoPowerSessionId then break end
 
             triggerPowerX2Click(sessionId)
-            if not shootRunning and autoPowerRunning and sessionId == autoPowerSessionId then
+            if not shootRunning and not autoIndexRunning and autoPowerRunning and sessionId == autoPowerSessionId then
                 local x2State = isX2Active() and "x2 AKTIF" or "Mengisi x2..."
                 updateHeaderStatus("Auto Power (" .. x2State .. ")", C.SUCCESS)
             end
@@ -2928,19 +3024,83 @@ task.spawn(function()
     end
 end)
 
-local function pickBestUnlockedTarget()
+local function pickBestUnlockedTarget(onlyUnindexed)
+    if onlyUnindexed then
+        refreshIndexedAnimalsCache()
+    end
     local targets = scanLiveHerdView()
     local lockedFound = false
+    local skippedIndexedCount = 0
+
     for _, item in ipairs(targets) do
-        if isTargetMatched(item.name, item.tier) and item.instance and item.instance.Parent then
-            if item.unlocked then
-                return item, false
+        local filterOk = onlyUnindexed or isTargetMatched(item.name, item.tier)
+        if filterOk and item.instance and item.instance.Parent then
+            if onlyUnindexed and isAnimalAlreadyIndexed(item.rawName, item.name) then
+                skippedIndexedCount += 1
             else
-                lockedFound = true
+                if item.unlocked then
+                    return item, false, skippedIndexedCount
+                else
+                    lockedFound = true
+                end
             end
         end
     end
-    return nil, lockedFound
+    return nil, lockedFound, skippedIndexedCount
+end
+
+local function runAutoIndexLoop()
+    task.spawn(function()
+        local lastUiRefresh = 0
+        while autoIndexRunning do
+            if os.clock() - lastUiRefresh >= 1.2 then
+                lastUiRefresh = os.clock()
+                refreshIndexedAnimalsCache()
+                renderAnimalList()
+            end
+
+            getEquippedTool()
+
+            local target, hasLockedOnly, skippedCount = pickBestUnlockedTarget(true)
+            if target then
+                currentLockedTarget = target
+
+                if autoIndexRunning and target.instance and target.instance.Parent then
+                    local livePos = getTargetAimPosition(target.instance)
+                    if isStageUnlocked(target.stage, livePos) and not isAnimalAlreadyIndexed(target.rawName, target.name) then
+                        if RE.HerdShoot then
+                            shotTargetIds[target.herdId] = {
+                                rawName = target.rawName,
+                                name = target.name,
+                                tier = target.tier,
+                                size = target.size or "Normal",
+                                variant = target.variant or "Normal",
+                                mode = "index",
+                                time = os.clock(),
+                            }
+                            pcall(function() RE.HerdShoot:FireServer(target.herdId, true) end)
+                            totalShots += 1
+                        end
+                        if CONFIG.SEND_SHOT_FX and RE.ShotFx and livePos then
+                            pcall(function() RE.ShotFx:FireServer(livePos) end)
+                        end
+                        updateHeaderStatus(string.format("Index Shot [%s] %s", target.tier, target.name), C.SUCCESS)
+                        scanLiveHerdView()
+                    end
+                end
+                task.wait(CONFIG.SHOT_DELAY)
+            else
+                currentLockedTarget = nil
+                if hasLockedOnly then
+                    updateHeaderStatus(string.format("Index: Terkunci (Skip %d)", skippedCount), C.TEXT)
+                else
+                    updateHeaderStatus(string.format("Index: Semua Terisi (Skip %d)", skippedCount), C.ACCENT_CYAN)
+                end
+                task.wait(0.45)
+            end
+        end
+        currentLockedTarget = nil
+    end)
 end
 
 local function runAutoShootLoop()
@@ -2955,7 +3115,7 @@ local function runAutoShootLoop()
 
             getEquippedTool()
 
-            local target, hasLockedOnly = pickBestUnlockedTarget()
+            local target, hasLockedOnly = pickBestUnlockedTarget(false)
             if target then
                 currentLockedTarget = target
 
@@ -2969,6 +3129,7 @@ local function runAutoShootLoop()
                                 tier = target.tier,
                                 size = target.size or "Normal",
                                 variant = target.variant or "Normal",
+                                mode = "shoot",
                                 time = os.clock(),
                             }
                             pcall(function() RE.HerdShoot:FireServer(target.herdId, true) end)
@@ -3001,6 +3162,10 @@ startShootSwitch.button.MouseButton1Click:Connect(function()
     shootRunning = not shootRunning
     startShootSwitch.setState(shootRunning)
     if shootRunning then
+        if autoIndexRunning then
+            autoIndexRunning = false
+            autoIndexSwitch.setState(false)
+        end
         totalKills = 0
         totalShots = 0
         shotTargetIds = {}
@@ -3014,6 +3179,27 @@ startShootSwitch.button.MouseButton1Click:Connect(function()
         totalShots = 0
         shotTargetIds = {}
         updateHeaderStatus("Stopped", C.TEXT)
+    end
+end)
+
+autoIndexSwitch.button.MouseButton1Click:Connect(function()
+    autoIndexRunning = not autoIndexRunning
+    autoIndexSwitch.setState(autoIndexRunning)
+    if autoIndexRunning then
+        if shootRunning then
+            shootRunning = false
+            startShootSwitch.setState(false)
+        end
+        refreshIndexedAnimalsCache()
+        shotTargetIds = {}
+        renderAnimalList()
+        updateHeaderStatus("Auto Index ON", C.SUCCESS)
+        pushShotToast("Auto Index", "Menembak hewan kosong & skip yang terisi", C.SUCCESS)
+        runAutoIndexLoop()
+    else
+        currentLockedTarget = nil
+        shotTargetIds = {}
+        updateHeaderStatus("Auto Index OFF", C.TEXT)
     end
 end)
 
@@ -3095,6 +3281,7 @@ for _, tbl in ipairs({ gEnv, _G }) do
     if type(tbl) == "table" then
         tbl.ShootForPetsShutdown = function()
             shootRunning = false
+            autoIndexRunning = false
             autoPowerRunning = false
             autoPowerSessionId += 1
             autoBuyGunEnabled = false
@@ -3105,6 +3292,7 @@ for _, tbl in ipairs({ gEnv, _G }) do
             if telemetryConn then pcall(function() telemetryConn:Disconnect() end) end
             if spawnConn then pcall(function() spawnConn:Disconnect() end) end
             if announceConn then pcall(function() announceConn:Disconnect() end) end
+            if unlockedAttrConn then pcall(function() unlockedAttrConn:Disconnect() end) end
             pcall(function() if gui then gui:Destroy() end end)
         end
     end
