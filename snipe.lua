@@ -9,6 +9,8 @@ local CONFIG = {
     ICON_ASSET_ID = 82229065321568,
     NEXT_SPAWN_FALLBACK_SEC = 60,
     AUTO_RESCHEDULE_NEXT = true,
+    AUTO_STAGE_AIM = true,
+    STAGE_AIM_MARGIN = 1.05,
 }
 
 local Players = game:GetService("Players")
@@ -118,7 +120,7 @@ local function formatShortNumber(n)
     if n >= 1e6 then return string.format("%.2fM", n / 1e6) end
     if n >= 1e3 then return string.format("%.1fK", n / 1e3) end
     if n > 0 then return tostring(math.floor(n)) end
-    return ""
+    return "0"
 end
 
 local function formatCountdownSec(sec)
@@ -224,6 +226,7 @@ local CreatureEntries = {}
 local AvailableTiers = {}
 local OrderedStages = {}
 local StageOrderIndex = {}
+local StageRangeMap = {}
 local StageCreaturesMap = {}
 local ScopeReachMod = nil
 local GunShopMod = nil
@@ -373,7 +376,7 @@ local function getCreatureDetailFromModule(rawName)
     return safeRequire(mod)
 end
 
-local function registerStageName(stageRaw, stageOrderHint)
+local function registerStageName(stageRaw, stageRangeVal)
     local clean = tostring(stageRaw or ""):match("^%s*(.-)%s*$")
     if clean == "" then return nil end
     local low = clean:lower()
@@ -382,13 +385,61 @@ local function registerStageName(stageRaw, stageOrderHint)
         StageOrderIndex[low] = #OrderedStages
         StageCreaturesMap[low] = {}
     end
+    if stageRangeVal ~= nil and tonumber(stageRangeVal) then
+        StageRangeMap[low] = tonumber(stageRangeVal)
+    elseif not StageRangeMap[low] then
+        StageRangeMap[low] = 0
+    end
     return clean
 end
 
 local function buildCreatureDatabase()
     OrderedStages = {}
     StageOrderIndex = {}
+    StageRangeMap = {}
     StageCreaturesMap = {}
+
+    local canonicalStages = {
+        { idx = 1, name = "Farm", range = 0 },
+        { idx = 2, name = "Forest", range = 25 },
+        { idx = 3, name = "Savanna", range = 750 },
+        { idx = 4, name = "Jungle", range = 3000 },
+        { idx = 5, name = "Desert", range = 15000 },
+        { idx = 6, name = "Snow", range = 50000 },
+        { idx = 7, name = "Swamp", range = 200000 },
+        { idx = 8, name = "Ocean", range = 750000 },
+        { idx = 9, name = "Deep Sea", range = 2500000 },
+        { idx = 10, name = "Dino", range = 10000000 },
+        { idx = 11, name = "Circus", range = 40000000 },
+        { idx = 12, name = "Spooky", range = 200000000 },
+        { idx = 13, name = "Volcano", range = 750000000 },
+        { idx = 14, name = "Sakura", range = 3000000000 },
+        { idx = 15, name = "Robot City", range = 15000000000 },
+        { idx = 16, name = "Kingdom", range = 75000000000 },
+        { idx = 17, name = "Myth", range = 300000000000 },
+        { idx = 18, name = "Alien Planet", range = 2000000000000 },
+    }
+
+    for i = 1, #canonicalStages do
+        local st = canonicalStages[i]
+        local rngVal = st.range
+        if ScopeReachMod then
+            if type(ScopeReachMod.StageRange) == "table" then
+                local rRaw = ScopeReachMod.StageRange[st.idx] or ScopeReachMod.StageRange[tostring(st.idx)]
+                if tonumber(rRaw) then rngVal = tonumber(rRaw) end
+            end
+            local stName = st.name
+            if type(ScopeReachMod.stageName) == "function" then
+                local okN, nRes = pcall(function() return ScopeReachMod.stageName(st.idx) end)
+                if okN and type(nRes) == "string" and nRes ~= "" and not nRes:match("^Stage%s+%d+$") then
+                    stName = nRes
+                end
+            end
+            registerStageName(stName, rngVal)
+        else
+            registerStageName(st.name, rngVal)
+        end
+    end
 
     local seenTier = {}
     if sharedFolder then
@@ -437,7 +488,7 @@ local function buildCreatureDatabase()
                 table.insert(CreatureEntries, info)
 
                 if stageName ~= "" then
-                    local regStage = registerStageName(stageName, idxNum)
+                    local regStage = registerStageName(stageName, nil)
                     if regStage then
                         local sKey = regStage:lower()
                         local existsInStage = false
@@ -458,12 +509,6 @@ local function buildCreatureDatabase()
                     table.insert(AvailableTiers, tierName)
                 end
             end
-        end
-    end
-
-    if #OrderedStages == 0 then
-        for _, fallbackStage in ipairs({ "Meadow", "Forest", "Savanna", "Volcano", "Spooky", "Circus", "Frost" }) do
-            registerStageName(fallbackStage, 0)
         end
     end
 
@@ -619,9 +664,11 @@ local autoSellRunning = false
 
 local shootRunning = false
 local autoFullIndexRunning = false
-local currentIndexStageName = OrderedStages[1] or "Stage 1"
+local currentIndexStageName = OrderedStages[1] or "Farm"
 local currentIndexStageNum = 1
 local currentIndexStageStatus = "Menunggu"
+local currentAppliedAimLabel = "-"
+local lastAppliedStageAimKey = ""
 
 local autoPowerRunning = false
 local autoPowerSessionId = 0
@@ -638,6 +685,70 @@ local totalShots = 0
 local totalKills = 0
 local trackedAliveMap = {}
 local shotTargetIds = {}
+
+-- ======================================================
+--  AUTO AIM SESUAI STAGE (SCOPEPOINTS + SCOPEUSE)
+-- ======================================================
+local function getPlayerMaxScopePoints()
+    local pts = tonumber(lp and lp:GetAttribute("ScopePoints"))
+    if pts and pts > 0 then return pts end
+    return 10869877194
+end
+
+local function computeStageTargetAim(stageIdx, stageName)
+    local maxPts = getPlayerMaxScopePoints()
+    local sKey = tostring(stageName or ""):lower()
+    local curRange = tonumber(StageRangeMap[sKey]) or 0
+    local nextRange = nil
+
+    for i = (stageIdx or 1) + 1, #OrderedStages do
+        local nxtName = OrderedStages[i]
+        local nxtRange = tonumber(StageRangeMap[nxtName:lower()])
+        if nxtRange and nxtRange > curRange then
+            nextRange = nxtRange
+            break
+        end
+    end
+
+    local targetAim = 0
+    if curRange <= 0 then
+        targetAim = nextRange and math.max(1, math.floor(nextRange * 0.25)) or 10
+    else
+        targetAim = math.floor(curRange * (CONFIG.STAGE_AIM_MARGIN or 1.05))
+        if nextRange and nextRange > curRange then
+            local capBelowNext = math.max(curRange, math.floor(nextRange * 0.85))
+            if targetAim > capBelowNext then
+                targetAim = capBelowNext
+            end
+        end
+    end
+
+    targetAim = math.clamp(targetAim, 1, math.max(1, math.floor(maxPts)))
+    local ratio = math.clamp(targetAim / math.max(1, maxPts), 0.000001, 1)
+    return targetAim, ratio
+end
+
+local function applyAimForStage(stageIdx, stageName, forceApply)
+    if not CONFIG.AUTO_STAGE_AIM then return end
+    local aimKey = tostring(stageIdx) .. ":" .. tostring(stageName) .. ":" .. tostring(autoFullIndexRunning)
+    if not forceApply and lastAppliedStageAimKey == aimKey then
+        return
+    end
+
+    local targetAim, ratio = computeStageTargetAim(stageIdx, stageName)
+    lastAppliedStageAimKey = aimKey
+    currentAppliedAimLabel = formatShortNumber(targetAim) .. " (" .. string.format("%.2f%%", ratio * 100) .. ")"
+
+    pcall(function()
+        if RE.ScopeUse and RE.ScopeUse:IsA("RemoteEvent") then
+            pcall(function() RE.ScopeUse:FireServer(ratio) end)
+            pcall(function() RE.ScopeUse:FireServer(targetAim) end)
+        end
+        pcall(function()
+            lp:SetAttribute("ScopeUse", ratio)
+        end)
+    end)
+end
 
 -- BYPASS ANIMASI SCOPEZONE KHUSUS SAAT AUTO SHOOT / AUTO FULL INDEX AKTIF
 local hookedFuncs = {}
@@ -1971,13 +2082,13 @@ do
     speciesPad.Parent = speciesScroll
 end
 
--- TAB 2: AUTOMATION (AUTO FULL INDEX + STAGE AKTIF DISPLAY)
+-- TAB 2: AUTOMATION (AUTO FULL INDEX BERTAHAP + AIM PER STAGE)
 local autoFullIndexSwitch = createPillToggleRow(pageAuto, 1, "Auto Full Index")
 
 local stageTrackerCard = Instance.new("Frame")
 stageTrackerCard.Name = "AutoFullIndexStageCard"
 stageTrackerCard.LayoutOrder = 2
-stageTrackerCard.Size = UDim2.new(1, 0, 0, 44)
+stageTrackerCard.Size = UDim2.new(1, 0, 0, 58)
 stageTrackerCard.BackgroundColor3 = C.BG_INPUT
 stageTrackerCard.BorderSizePixel = 0
 stageTrackerCard.ZIndex = 104
@@ -1986,7 +2097,7 @@ addCorner(stageTrackerCard, 7)
 addStroke(stageTrackerCard, C.BORDER, 1)
 
 local stageActiveLbl = Instance.new("TextLabel")
-stageActiveLbl.Size = UDim2.new(1, -16, 0, 16)
+stageActiveLbl.Size = UDim2.new(1, -16, 0, 15)
 stageActiveLbl.Position = UDim2.fromOffset(10, 4)
 stageActiveLbl.BackgroundTransparency = 1
 stageActiveLbl.Text = "Stage Aktif : - (Idle)"
@@ -2000,9 +2111,9 @@ stageActiveLbl.Parent = stageTrackerCard
 
 local stageProgressLbl = Instance.new("TextLabel")
 stageProgressLbl.Size = UDim2.new(1, -16, 0, 15)
-stageProgressLbl.Position = UDim2.fromOffset(10, 21)
+stageProgressLbl.Position = UDim2.fromOffset(10, 20)
 stageProgressLbl.BackgroundTransparency = 1
-stageProgressLbl.Text = "Progress     : 0/0 • Urutan berurutan per stage"
+stageProgressLbl.Text = "Progress     : 0/0 • Bertahap Stage 1 -> N"
 stageProgressLbl.TextColor3 = C.MUTED
 stageProgressLbl.Font = FONT.SEMI
 stageProgressLbl.TextSize = 9
@@ -2011,14 +2122,30 @@ stageProgressLbl.TextTruncate = Enum.TextTruncate.AtEnd
 stageProgressLbl.ZIndex = 105
 stageProgressLbl.Parent = stageTrackerCard
 
-local autoPowerSwitch = createPillToggleRow(pageAuto, 3, "Auto Power")
-local autoBuyGunSwitch = createPillToggleRow(pageAuto, 4, "Auto Buy Best Gun")
-local autoEquipGunSwitch = createPillToggleRow(pageAuto, 5, "Auto Equip Best Gun")
-local autoTikiSwitch = createPillToggleRow(pageAuto, 6, "Auto Upgrade Tiki")
-local autoSellSwitch = createPillToggleRow(pageAuto, 7, "Auto Sell by Rarity")
-local sellRarityDropBtn = createActionCardButton(pageAuto, 8, "  ▼ Sell Rarity: None Selected", C.BG_CARD, C.TEXT)
+local stageAimLbl = Instance.new("TextLabel")
+stageAimLbl.Size = UDim2.new(1, -16, 0, 15)
+stageAimLbl.Position = UDim2.fromOffset(10, 36)
+stageAimLbl.BackgroundTransparency = 1
+stageAimLbl.Text = "Aim Stage   : Auto OFF"
+stageAimLbl.TextColor3 = C.SUCCESS
+stageAimLbl.Font = FONT.SEMI
+stageAimLbl.TextSize = 9
+stageAimLbl.TextXAlignment = Enum.TextXAlignment.Left
+stageAimLbl.TextTruncate = Enum.TextTruncate.AtEnd
+stageAimLbl.ZIndex = 105
+stageAimLbl.Parent = stageTrackerCard
+
+local autoStageAimSwitch = createPillToggleRow(pageAuto, 3, "Auto Aim Sesuai Stage")
+autoStageAimSwitch.setState(CONFIG.AUTO_STAGE_AIM)
+
+local autoPowerSwitch = createPillToggleRow(pageAuto, 4, "Auto Power")
+local autoBuyGunSwitch = createPillToggleRow(pageAuto, 5, "Auto Buy Best Gun")
+local autoEquipGunSwitch = createPillToggleRow(pageAuto, 6, "Auto Equip Best Gun")
+local autoTikiSwitch = createPillToggleRow(pageAuto, 7, "Auto Upgrade Tiki")
+local autoSellSwitch = createPillToggleRow(pageAuto, 8, "Auto Sell by Rarity")
+local sellRarityDropBtn = createActionCardButton(pageAuto, 9, "  ▼ Sell Rarity: None Selected", C.BG_CARD, C.TEXT)
 sellRarityDropBtn.TextXAlignment = Enum.TextXAlignment.Left
-local sellRarityPanel = makeChipPanel(pageAuto, 9)
+local sellRarityPanel = makeChipPanel(pageAuto, 10)
 
 local function refreshStageTrackerDisplay()
     local totalStages = math.max(1, #OrderedStages)
@@ -2038,6 +2165,14 @@ local function refreshStageTrackerDisplay()
         stageProgressLbl.Text = string.format("Progress     : %d/%d Index • %s", doneCnt, totalCnt, currentIndexStageStatus)
     else
         stageProgressLbl.Text = string.format("Progress     : %s", currentIndexStageStatus)
+    end
+
+    if CONFIG.AUTO_STAGE_AIM then
+        stageAimLbl.Text = string.format("Aim Stage   : %s (Stg %d)", currentAppliedAimLabel, stageNum)
+        stageAimLbl.TextColor3 = C.SUCCESS
+    else
+        stageAimLbl.Text = "Aim Stage   : Manual / Penuh"
+        stageAimLbl.TextColor3 = C.MUTED
     end
 end
 
@@ -3159,17 +3294,11 @@ task.spawn(function()
     end
 end)
 
--- PEMILIHAN TARGET BERURUTAN PER STAGE UNTUK AUTO FULL INDEX
-local function getStageRankForCreature(stageName)
-    local low = tostring(stageName or ""):lower():match("^%s*(.-)%s*$")
-    if low == "" then return 999 end
-    return StageOrderIndex[low] or 999
-end
-
+-- PEMILIHAN TARGET BERTAHAP KETAT PER STAGE (STAGE 1 -> STAGE 2 -> ... -> STAGE 18)
 local function pickSequentialFullIndexTarget(targets)
     if #OrderedStages == 0 then
         currentIndexStageNum = 1
-        currentIndexStageName = "Default"
+        currentIndexStageName = "Farm"
         currentIndexStageStatus = "Mencari hewan kosong"
         for _, item in ipairs(targets) do
             if item.instance and item.instance.Parent and not isAnimalAlreadyIndexed(item.rawName, item.name) and item.unlocked then
@@ -3179,72 +3308,59 @@ local function pickSequentialFullIndexTarget(targets)
         return nil, false
     end
 
-    local startIdx = math.clamp(tonumber(currentIndexStageNum) or 1, 1, #OrderedStages)
-    local anyLockedStageFound = false
-    local anyWaitingSpawnStage = nil
-
-    for sIdx = startIdx, #OrderedStages do
-        local stgName = OrderedStages[sIdx]
-        local doneCnt, totalCnt, isStageDone = getStageProgressStats(stgName)
-
-        if isStageDone then
-            if sIdx == currentIndexStageNum then
-                currentIndexStageStatus = string.format("Selesai (%d/%d), lanjut stage berikut", doneCnt, totalCnt)
-            end
+    -- Majukan stage pointer hanya jika stage saat ini sudah selesai penuh (done >= total)
+    local curIdx = math.clamp(tonumber(currentIndexStageNum) or 1, 1, #OrderedStages)
+    while curIdx < #OrderedStages do
+        local curName = OrderedStages[curIdx]
+        local dCnt, tCnt, isDone = getStageProgressStats(curName)
+        if tCnt > 0 and isDone then
+            curIdx += 1
         else
-            currentIndexStageNum = sIdx
-            currentIndexStageName = stgName
+            break
+        end
+    end
 
-            local foundUnlockedInStage = nil
-            local hasLockedInStage = false
+    currentIndexStageNum = curIdx
+    local activeStageName = OrderedStages[curIdx]
+    currentIndexStageName = activeStageName
 
-            for _, item in ipairs(targets) do
-                if item.instance and item.instance.Parent then
-                    local sameStage = (tostring(item.stage or ""):lower() == stgName:lower())
-                        or (totalCnt == 0 and getStageRankForCreature(item.stage) == sIdx)
-                    if sameStage and not isAnimalAlreadyIndexed(item.rawName, item.name) then
-                        if item.unlocked then
-                            foundUnlockedInStage = item
-                            break
-                        else
-                            hasLockedInStage = true
-                        end
-                    end
+    local doneCnt, totalCnt, isStageDone = getStageProgressStats(activeStageName)
+    applyAimForStage(curIdx, activeStageName, false)
+
+    if totalCnt > 0 and isStageDone then
+        currentIndexStageStatus = string.format("Selesai (%d/%d)", doneCnt, totalCnt)
+        return nil, false
+    end
+
+    local foundInActiveStage = nil
+    local hasLockedInActiveStage = false
+
+    for _, item in ipairs(targets) do
+        if item.instance and item.instance.Parent then
+            local sameStage = (tostring(item.stage or ""):lower() == activeStageName:lower())
+            if sameStage and not isAnimalAlreadyIndexed(item.rawName, item.name) then
+                if item.unlocked then
+                    foundInActiveStage = item
+                    break
+                else
+                    hasLockedInActiveStage = true
                 end
-            end
-
-            if foundUnlockedInStage then
-                currentIndexStageStatus = string.format("Menembak (%d/%d)", doneCnt, totalCnt)
-                return foundUnlockedInStage, false
-            end
-
-            if hasLockedInStage or not isStageUnlocked(stgName, nil) then
-                anyLockedStageFound = true
-                currentIndexStageStatus = string.format("Stage terkunci (%d/%d)", doneCnt, totalCnt)
-            elseif not anyWaitingSpawnStage then
-                anyWaitingSpawnStage = {
-                    idx = sIdx,
-                    name = stgName,
-                    done = doneCnt,
-                    total = totalCnt,
-                }
             end
         end
     end
 
-    if anyWaitingSpawnStage then
-        currentIndexStageNum = anyWaitingSpawnStage.idx
-        currentIndexStageName = anyWaitingSpawnStage.name
-        currentIndexStageStatus = string.format("Menunggu spawn (%d/%d)", anyWaitingSpawnStage.done, anyWaitingSpawnStage.total)
-        return nil, false
+    if foundInActiveStage then
+        currentIndexStageStatus = string.format("Menembak (%d/%d)", doneCnt, totalCnt)
+        return foundInActiveStage, false
     end
 
-    -- Jika semua stage dari awal sampai akhir sudah terisi penuh
-    local lastIdx = #OrderedStages
-    currentIndexStageNum = lastIdx
-    currentIndexStageName = OrderedStages[lastIdx]
-    currentIndexStageStatus = anyLockedStageFound and "Stage lanjutan terkunci" or "Semua Stage Lengkap"
-    return nil, anyLockedStageFound
+    if hasLockedInActiveStage or not isStageUnlocked(activeStageName, nil) then
+        currentIndexStageStatus = string.format("Stage terkunci (%d/%d)", doneCnt, totalCnt)
+        return nil, true
+    end
+
+    currentIndexStageStatus = string.format("Menunggu spawn (%d/%d)", doneCnt, totalCnt)
+    return nil, false
 end
 
 local function pickBestUnlockedTarget()
@@ -3413,14 +3529,16 @@ autoFullIndexSwitch.button.MouseButton1Click:Connect(function()
             startShootSwitch.setState(false)
         end
         currentIndexStageNum = 1
-        currentIndexStageName = OrderedStages[1] or "Stage 1"
+        currentIndexStageName = OrderedStages[1] or "Farm"
         currentIndexStageStatus = "Memulai dari Stage 1"
+        lastAppliedStageAimKey = ""
+        applyAimForStage(currentIndexStageNum, currentIndexStageName, true)
         refreshIndexedAnimalsCache()
         shotTargetIds = {}
         renderAnimalList()
         refreshStageTrackerDisplay()
         updateHeaderStatus(string.format("Auto Full Index (Stage 1: %s)", currentIndexStageName), C.SUCCESS)
-        pushShotToast("Auto Full Index", "Berurutan per stage: Stage 1 -> seterusnya", C.SUCCESS)
+        pushShotToast("Auto Full Index", "Bertahap Stage 1 -> Selesai & Aim Auto", C.SUCCESS)
         runAutoFullIndexLoop()
     else
         currentLockedTarget = nil
@@ -3429,6 +3547,15 @@ autoFullIndexSwitch.button.MouseButton1Click:Connect(function()
         refreshStageTrackerDisplay()
         updateHeaderStatus("Auto Full Index OFF", C.TEXT)
     end
+end)
+
+autoStageAimSwitch.button.MouseButton1Click:Connect(function()
+    CONFIG.AUTO_STAGE_AIM = not CONFIG.AUTO_STAGE_AIM
+    autoStageAimSwitch.setState(CONFIG.AUTO_STAGE_AIM)
+    if CONFIG.AUTO_STAGE_AIM then
+        applyAimForStage(currentIndexStageNum, currentIndexStageName, true)
+    end
+    refreshStageTrackerDisplay()
 end)
 
 rarityDropBtn.MouseButton1Click:Connect(function()
