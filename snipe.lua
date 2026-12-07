@@ -235,6 +235,8 @@ local GunShopMod = nil
 local PetsMod = nil
 local AnimalIndexMod = nil
 local IconsMod = nil
+local InventoryMod = nil
+local EggsMod = nil
 local GunCatalog = {}
 
 local sharedFolder = ReplicatedStorage and ReplicatedStorage:FindFirstChild("Shared")
@@ -243,6 +245,7 @@ if sharedFolder then
     GunShopMod = safeRequire(sharedFolder:FindFirstChild("GunShop"))
     PetsMod = safeRequire(sharedFolder:FindFirstChild("Pets"))
     AnimalIndexMod = safeRequire(sharedFolder:FindFirstChild("AnimalIndex"))
+    EggsMod = safeRequire(sharedFolder:FindFirstChild("Eggs"))
 end
 
 do
@@ -250,6 +253,7 @@ do
     local client = ps and ps:FindFirstChild("Client")
     if client then
         IconsMod = safeRequire(client:FindFirstChild("Icons"))
+        InventoryMod = safeRequire(client:FindFirstChild("Inventory"))
     end
 end
 
@@ -1070,60 +1074,61 @@ local function getSellRarityCount()
     return c
 end
 
-local function resolveItemRarity(itemName, frameInstance)
-    local cleanName = tostring(itemName or "")
+local function resolvePetRarity(pet)
+    if type(pet) ~= "table" then return nil end
+    local cleanName = tostring(pet.Animal or "")
+    if cleanName == "" then return nil end
+
+    if EggsMod and type(EggsMod.tierOf) == "function" then
+        local okT, tVal = pcall(function() return EggsMod.tierOf(cleanName) end)
+        if okT and type(tVal) == "string" and tVal ~= "" then
+            return tVal:lower()
+        end
+    end
+
     local dbInfo = CreatureDB[cleanName:lower()]
     if dbInfo and dbInfo.tier and dbInfo.tier ~= "" then
         return dbInfo.tier:lower()
     end
 
-    if PetsMod and type(PetsMod.kind) == "function" then
-        local okK, kVal = pcall(function() return PetsMod.kind(cleanName) end)
-        if okK and type(kVal) == "string" and getTierRank(kVal) > 0 then
-            return kVal:lower()
-        end
-    end
-
-    if frameInstance then
-        local attrTier = nil
-        pcall(function()
-            attrTier = frameInstance:GetAttribute("Rarity") or frameInstance:GetAttribute("Tier")
-        end)
-        if type(attrTier) == "string" and attrTier ~= "" then
-            return attrTier:lower()
-        end
-        for _, lbl in ipairs(frameInstance:GetDescendants()) do
-            if lbl:IsA("TextLabel") then
-                local lt = lbl.Text:lower()
-                for tKey in pairs(TIER_RANK) do
-                    if lt == tKey or lt:find(tKey, 1, true) then return tKey end
-                end
-            end
-        end
-    end
-
     return nil
 end
 
-local function extractNumericIdFromFrame(frameInstance)
-    if not frameInstance then return nil end
-    for _, attrName in ipairs({ "Id", "PetId", "AnimalId", "Index", "Slot" }) do
-        local v = nil
-        pcall(function() v = tonumber(frameInstance:GetAttribute(attrName)) end)
-        if v and v > 0 then return v end
-    end
-    local numMatch = tostring(frameInstance.Name):match("(%d+)")
-    if numMatch then return tonumber(numMatch) end
-    for _, valObj in ipairs(frameInstance:GetDescendants()) do
-        if valObj:IsA("IntValue") or valObj:IsA("NumberValue") then
-            local n = valObj.Name:lower()
-            if n:find("id") or n:find("index") or n:find("slot") then
-                local num = tonumber(valObj.Value)
-                if num and num > 0 then return num end
+local function isSellPetEquipped(pet)
+    if type(pet) ~= "table" then return false end
+    if pet.Equipped == true then return true end
+
+    local eqList = InventoryMod and type(InventoryMod.state) == "table" and InventoryMod.state.Equipped
+    if type(eqList) == "table" and pet.Id ~= nil then
+        for k, v in pairs(eqList) do
+            if (k == pet.Id or tostring(k) == tostring(pet.Id)) and v == true then
+                return true
+            end
+            if v == pet.Id or tostring(v) == tostring(pet.Id) then
+                return true
             end
         end
     end
-    return nil
+    return false
+end
+
+local function isSellPetLimited(pet)
+    if type(pet) ~= "table" then return false end
+    if pet.Limited == true then return true end
+
+    local animalName = tostring(pet.Animal or "")
+    if PetsMod and type(PetsMod.limited) == "function" and animalName ~= "" then
+        local okL, isLim = pcall(function()
+            return PetsMod.limited({ animal = animalName, boost = pet.Boost })
+        end)
+        if okL and isLim == true then return true end
+    end
+
+    local tierKey = resolvePetRarity(pet)
+    if tierKey == "scaled" or tierKey == "event" then
+        return true
+    end
+    return false
 end
 
 local function getCurrentScopePowerText()
@@ -2934,99 +2939,53 @@ end
 -- ======================================================
 --  AUTO SELL PER SIKLUS (AUTO SELL ALL & AUTO SELL BY RARITY)
 -- ======================================================
-local function isSellItemLimited(itemName, frameInstance)
-    local cleanName = tostring(itemName or "")
-    if PetsMod and type(PetsMod.limited) == "function" then
-        local okL, isLim = pcall(function()
-            return PetsMod.limited({ animal = cleanName })
-        end)
-        if okL and isLim == true then
-            return true
-        end
-    end
-    local tierKey = resolveItemRarity(cleanName, frameInstance)
-    if tierKey == "scaled" or tierKey == "event" then
-        return true
-    end
-    if frameInstance then
-        local limAttr = nil
-        pcall(function() limAttr = frameInstance:GetAttribute("Limited") end)
-        if limAttr == true then return true end
-    end
-    return false
-end
-
-local function isSellItemEquipped(frameInstance)
-    if not frameInstance then return false end
-    local eqAttr = nil
-    pcall(function() eqAttr = frameInstance:GetAttribute("Equipped") end)
-    if eqAttr == true then return true end
-    return false
-end
-
 local function runAutoSellCycle()
     if autoSellMode == "Rarity" and getSellRarityCount() == 0 then
         return
     end
+    if not (RE.EggAction and RE.EggAction:IsA("RemoteEvent")) then
+        return
+    end
 
-    pcall(function()
-        if not (RE.EggAction and RE.EggAction:IsA("RemoteEvent")) then
-            return
-        end
+    local petsList = InventoryMod and type(InventoryMod.state) == "table" and InventoryMod.state.Pets
+    if type(petsList) ~= "table" then
+        return
+    end
 
-        if autoSellMode == "All" then
-            local sellGui = pgui:FindFirstChild("SellAnimals")
-            local listFrame = sellGui and sellGui:FindFirstChild("List", true)
-            local sellableCount = 0
-
-            if listFrame then
-                for _, child in ipairs(listFrame:GetChildren()) do
-                    if child:IsA("GuiObject") and not isSellItemEquipped(child) then
-                        local nameLbl = child:FindFirstChild("Name", true)
-                        local displayName = (nameLbl and nameLbl:IsA("TextLabel") and nameLbl.Text ~= "") and nameLbl.Text or child.Name
-                        if not isSellItemLimited(displayName, child) then
-                            sellableCount += 1
-                        end
-                    end
-                end
-            else
-                sellableCount = 1
-            end
-
-            if sellableCount > 0 then
-                RE.EggAction:FireServer("SellAll")
-                pushShotToast("Auto Sell All", "Siklus SellAll terkirim", C.SUCCESS)
-            end
-            return
-        end
-
-        local soldCount = 0
-        local sellGui = pgui:FindFirstChild("SellAnimals")
-        local listFrame = sellGui and sellGui:FindFirstChild("List", true)
-
-        if listFrame then
-            for _, child in ipairs(listFrame:GetChildren()) do
-                if child:IsA("GuiObject") and not isSellItemEquipped(child) then
-                    local nameLbl = child:FindFirstChild("Name", true)
-                    local displayName = (nameLbl and nameLbl:IsA("TextLabel") and nameLbl.Text ~= "") and nameLbl.Text or child.Name
-                    local tierKey = resolveItemRarity(displayName, child)
-
-                    if tierKey and sellRarities[tierKey] and not isSellItemLimited(displayName, child) then
-                        local itemId = extractNumericIdFromFrame(child)
-                        if itemId then
-                            pcall(function() RE.EggAction:FireServer("Sell", itemId) end)
-                            soldCount += 1
-                            task.wait(0.2)
-                        end
-                    end
+    if autoSellMode == "All" then
+        local sellableCount = 0
+        for _, pet in ipairs(petsList) do
+            if type(pet) == "table" and pet.Id ~= nil and pet.Animal ~= nil then
+                if not isSellPetEquipped(pet) and not isSellPetLimited(pet) then
+                    sellableCount += 1
                 end
             end
         end
-
-        if soldCount > 0 then
-            pushShotToast("Auto Sell Rarity", "Terjual " .. tostring(soldCount) .. " item (1 siklus)", C.SUCCESS)
+        if sellableCount > 0 then
+            pcall(function() RE.EggAction:FireServer("SellAll") end)
+            pushShotToast("Auto Sell All", "Siklus SellAll terkirim (" .. tostring(sellableCount) .. " pet)", C.SUCCESS)
         end
-    end)
+        return
+    end
+
+    local soldCount = 0
+    for _, pet in ipairs(petsList) do
+        if not autoSellRunning then break end
+        if type(pet) == "table" and pet.Id ~= nil and pet.Animal ~= nil then
+            if not isSellPetEquipped(pet) and not isSellPetLimited(pet) then
+                local tierKey = resolvePetRarity(pet)
+                if tierKey and sellRarities[tierKey] then
+                    pcall(function() RE.EggAction:FireServer("Sell", pet.Id) end)
+                    soldCount += 1
+                    task.wait(0.2)
+                end
+            end
+        end
+    end
+
+    if soldCount > 0 then
+        pushShotToast("Auto Sell Rarity", "Terjual " .. tostring(soldCount) .. " pet (1 siklus)", C.SUCCESS)
+    end
 end
 
 local function refreshSellControlsDisplay()
