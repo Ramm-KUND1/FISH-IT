@@ -215,30 +215,22 @@ toastHost.BackgroundTransparency = 1
 toastHost.ZIndex = 9500
 toastHost.Parent = gui
 
-local toastLayout = Instance.new("UIListLayout")
-toastLayout.Padding = UDim.new(0, 6)
-toastLayout.SortOrder = Enum.SortOrder.LayoutOrder
-toastLayout.Parent = toastHost
-
 local toastSeq = 0
 local function pushToast(titleText, subText, accentColor)
     if not state.notifyEnabled or not toastHost or not toastHost.Parent then return end
     toastSeq += 1
 
-    local existing = {}
     for _, ch in ipairs(toastHost:GetChildren()) do
-        if ch:IsA("Frame") then table.insert(existing, ch) end
-    end
-    while #existing >= 2 do
-        local oldest = table.remove(existing, 1)
-        pcall(function() oldest:Destroy() end)
+        if ch:IsA("Frame") then
+            pcall(function() ch:Destroy() end)
+        end
     end
 
     local col = accentColor or C.SUCCESS
     local card = Instance.new("Frame")
     card.Name = "Toast_" .. tostring(toastSeq)
-    card.LayoutOrder = toastSeq
     card.Size = UDim2.new(1, 0, 0, 40)
+    card.Position = UDim2.fromOffset(0, 0)
     card.BackgroundColor3 = Color3.fromRGB(24, 28, 38)
     card.BackgroundTransparency = 0.04
     card.BorderSizePixel = 0
@@ -405,11 +397,6 @@ tabHolder.BackgroundTransparency = 1
 tabHolder.ZIndex = 103
 tabHolder.Parent = sidebar
 
-local sideLayout = Instance.new("UIListLayout")
-sideLayout.Padding = UDim.new(0, 5)
-sideLayout.SortOrder = Enum.SortOrder.LayoutOrder
-sideLayout.Parent = tabHolder
-
 local sideSepLine = Instance.new("Frame")
 sideSepLine.Size = UDim2.new(1, -20, 0, 1)
 sideSepLine.Position = UDim2.fromOffset(10, 193)
@@ -559,11 +546,11 @@ contentHost.Parent = rightArea
 local tabButtons = {}
 local tabPages = {}
 
-local function createSidebarTab(key, labelText, iconGlyph, order)
+local function createSidebarTab(key, labelText, iconGlyph, slotIndex)
     local btn = Instance.new("TextButton")
     btn.Name = "Tab_" .. key
-    btn.LayoutOrder = order
     btn.Size = UDim2.new(1, 0, 0, 30)
+    btn.Position = UDim2.fromOffset(0, (slotIndex - 1) * 35)
     btn.BackgroundColor3 = C.BG_SIDEBAR
     btn.Text = ""
     btn.AutoButtonColor = false
@@ -594,28 +581,14 @@ local function createSidebarTab(key, labelText, iconGlyph, order)
     lbl.ZIndex = 105
     lbl.Parent = btn
 
-    local page = Instance.new("ScrollingFrame")
+    local page = Instance.new("Frame")
     page.Name = "Page_" .. key
     page.Size = UDim2.fromScale(1, 1)
     page.BackgroundTransparency = 1
     page.BorderSizePixel = 0
-    page.ScrollBarThickness = 2
-    page.ScrollBarImageColor3 = C.ACTIVE_GREEN
-    page.CanvasSize = UDim2.new(0, 0, 0, 0)
-    page.AutomaticCanvasSize = Enum.AutomaticSize.Y
     page.Visible = false
     page.ZIndex = 103
     page.Parent = contentHost
-
-    local pageLayout = Instance.new("UIListLayout")
-    pageLayout.Padding = UDim.new(0, 6)
-    pageLayout.SortOrder = Enum.SortOrder.LayoutOrder
-    pageLayout.Parent = page
-
-    local pagePad = Instance.new("UIPadding")
-    pagePad.PaddingRight = UDim.new(0, 3)
-    pagePad.PaddingBottom = UDim.new(0, 8)
-    pagePad.Parent = page
 
     tabButtons[key] = { btn = btn, lbl = lbl, glyph = glyphLbl }
     tabPages[key] = page
@@ -639,10 +612,10 @@ local pageAuto = createSidebarTab("automation", "Automation", "⚙", 2)
 local pageLive = createSidebarTab("livestatus", "Live Status", "〰", 3)
 local pageMisc = createSidebarTab("misc", "Misc", "❖", 4)
 
-local function createPillToggleRow(parent, order, labelText)
+local function createPillToggleRow(parent, slotIndex, labelText)
     local row = Instance.new("TextButton")
-    row.LayoutOrder = order
     row.Size = UDim2.new(1, 0, 0, 29)
+    row.Position = UDim2.fromOffset(0, (slotIndex - 1) * 35)
     row.BackgroundColor3 = C.BG_CARD
     row.Text = ""
     row.AutoButtonColor = true
@@ -700,10 +673,10 @@ local function createPillToggleRow(parent, order, labelText)
     return { button = row, label = lbl, setState = setState }
 end
 
-local function createInfoCard(parent, order, heightPx, initText)
+local function createInfoCard(parent, yOffset, heightPx, initText)
     local card = Instance.new("Frame")
-    card.LayoutOrder = order
     card.Size = UDim2.new(1, 0, 0, heightPx)
+    card.Position = UDim2.fromOffset(0, yOffset)
     card.BackgroundColor3 = C.BG_CARD
     card.BorderSizePixel = 0
     card.ZIndex = 104
@@ -734,15 +707,15 @@ end
 local battleSwitch = createPillToggleRow(pagePlay, 1, "Auto Battle (Max HP)")
 local specialSwitch = createPillToggleRow(pagePlay, 2, "Auto Special Skill")
 local speedSwitch = createPillToggleRow(pagePlay, 3, "Auto Battle Speed")
-local playInfoLbl = createInfoCard(pagePlay, 4, 48, "Target: - | Cycles: 0")
+local playInfoLbl = createInfoCard(pagePlay, 108, 52, "Target: - | Cycles: 0")
 
 -- ======================================================
 --  TAB AUTOMATION & MISC & LIVE STATUS
 -- ======================================================
-createInfoCard(pageAuto, 1, 44, "Siap untuk fitur otomasi berikutnya setelah tab Play beres.")
+createInfoCard(pageAuto, 0, 48, "Siap untuk fitur otomasi berikutnya setelah tab Play beres.")
 local toastSwitch = createPillToggleRow(pageMisc, 1, "Toast Notifikasi")
 toastSwitch.setState(true)
-local liveInfoLbl = createInfoCard(pageLive, 1, 56, "Battle: OFF | Target: - | Cycles: 0")
+local liveInfoLbl = createInfoCard(pageLive, 0, 58, "Battle: OFF | Target: - | Cycles: 0")
 
 do
     local t = tabButtons["play"]
