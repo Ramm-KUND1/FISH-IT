@@ -700,36 +700,49 @@ local function createPillToggleRow(parent, order, labelText)
     return { button = row, label = lbl, setState = setState }
 end
 
+local function createInfoCard(parent, order, heightPx, initText)
+    local card = Instance.new("Frame")
+    card.LayoutOrder = order
+    card.Size = UDim2.new(1, 0, 0, heightPx)
+    card.BackgroundColor3 = C.BG_CARD
+    card.BorderSizePixel = 0
+    card.ZIndex = 104
+    card.Parent = parent
+    addCorner(card, 7)
+    addStroke(card, C.BORDER, 1)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -16, 1, -8)
+    lbl.Position = UDim2.fromOffset(8, 4)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = initText
+    lbl.TextColor3 = C.MUTED
+    lbl.Font = FONT.SEMI
+    lbl.TextSize = 9
+    lbl.TextWrapped = true
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextYAlignment = Enum.TextYAlignment.Top
+    lbl.ZIndex = 105
+    lbl.Parent = card
+
+    return lbl
+end
+
 -- ======================================================
 --  TAB PLAY: AUTO BATTLE & HIGHEST HP TARGET
 -- ======================================================
 local battleSwitch = createPillToggleRow(pagePlay, 1, "Auto Battle (Max HP)")
 local specialSwitch = createPillToggleRow(pagePlay, 2, "Auto Special Skill")
 local speedSwitch = createPillToggleRow(pagePlay, 3, "Auto Battle Speed")
+local playInfoLbl = createInfoCard(pagePlay, 4, 48, "Target: - | Cycles: 0")
 
-local infoCard = Instance.new("Frame")
-infoCard.LayoutOrder = 4
-infoCard.Size = UDim2.new(1, 0, 0, 48)
-infoCard.BackgroundColor3 = C.BG_CARD
-infoCard.BorderSizePixel = 0
-infoCard.ZIndex = 104
-infoCard.Parent = pagePlay
-addCorner(infoCard, 7)
-addStroke(infoCard, C.BORDER, 1)
-
-local infoLbl = Instance.new("TextLabel")
-infoLbl.Size = UDim2.new(1, -16, 1, -8)
-infoLbl.Position = UDim2.fromOffset(8, 4)
-infoLbl.BackgroundTransparency = 1
-infoLbl.Text = "Target: - | Cycles: 0"
-infoLbl.TextColor3 = C.MUTED
-infoLbl.Font = FONT.SEMI
-infoLbl.TextSize = 9
-infoLbl.TextWrapped = true
-infoLbl.TextXAlignment = Enum.TextXAlignment.Left
-infoLbl.TextYAlignment = Enum.TextYAlignment.Top
-infoLbl.ZIndex = 105
-infoLbl.Parent = infoCard
+-- ======================================================
+--  TAB AUTOMATION & MISC & LIVE STATUS
+-- ======================================================
+createInfoCard(pageAuto, 1, 44, "Siap untuk fitur otomasi berikutnya setelah tab Play beres.")
+local toastSwitch = createPillToggleRow(pageMisc, 1, "Toast Notifikasi")
+toastSwitch.setState(true)
+local liveInfoLbl = createInfoCard(pageLive, 1, 56, "Battle: OFF | Target: - | Cycles: 0")
 
 do
     local t = tabButtons["play"]
@@ -768,17 +781,11 @@ local function pickHighestHpFoe()
     return nil, nil
 end
 
-local function refreshPlayStatus()
-    infoLbl.Text = string.format(
-        "Target: %s | Cycles: %d",
-        state.lastTargetLabel,
-        state.battleCycles
-    )
-    topSubLbl.Text = string.format(
-        "Battle: %s | %s",
-        state.autoBattle and "ON" or "OFF",
-        state.lastTargetLabel
-    )
+local function refreshStatusText()
+    local statusStr = string.format("Target: %s | Cycles: %d", state.lastTargetLabel, state.battleCycles)
+    playInfoLbl.Text = statusStr
+    liveInfoLbl.Text = string.format("Battle: %s | %s", state.autoBattle and "ON" or "OFF", statusStr)
+    topSubLbl.Text = string.format("Battle: %s | %s", state.autoBattle and "ON" or "OFF", state.lastTargetLabel)
 end
 
 task.spawn(function()
@@ -803,7 +810,7 @@ task.spawn(function()
                 invokeSafe(RF.Speed)
             end
             state.battleCycles += 1
-            refreshPlayStatus()
+            refreshStatusText()
             task.wait(CONFIG.BATTLE_DELAY)
         else
             task.wait(0.25)
@@ -818,7 +825,7 @@ battleSwitch.button.MouseButton1Click:Connect(function()
         state.lastTargetLabel = "-"
     end
     pushToast("Auto Battle", state.autoBattle and "Aktif (Prioritas HP Tertinggi)" or "Nonaktif", state.autoBattle and C.SUCCESS or C.MUTED)
-    refreshPlayStatus()
+    refreshStatusText()
 end)
 
 specialSwitch.button.MouseButton1Click:Connect(function()
@@ -832,6 +839,11 @@ speedSwitch.button.MouseButton1Click:Connect(function()
     if state.autoSpeed and RF.Speed then
         invokeSafe(RF.Speed)
     end
+end)
+
+toastSwitch.button.MouseButton1Click:Connect(function()
+    state.notifyEnabled = not state.notifyEnabled
+    toastSwitch.setState(state.notifyEnabled)
 end)
 
 -- ======================================================
