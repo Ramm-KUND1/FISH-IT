@@ -1,13 +1,6 @@
 local CONFIG = {
-    ROLL_DELAY = 0.45,
     BATTLE_DELAY = 0.35,
-    CLAIM_INTERVAL = 2.5,
-    UPGRADE_INTERVAL = 1.5,
-    AWAKEN_INTERVAL = 3.5,
-    MODE_INTERVAL = 2.0,
-    GEAR_INTERVAL = 3.0,
     ICON_ASSET_ID = 82229065321568,
-    DEFAULT_UPGRADE_ARGS = { "scroll", "avenger", "s", "1" },
 }
 
 local Players = game:GetService("Players")
@@ -123,10 +116,9 @@ local function addStroke(inst, color, thickness)
 end
 
 -- ======================================================
---  LOAD REMOTES & SHARED/CLIENT MODULES
+--  LOAD REMOTES & CLIENT MODULES
 -- ======================================================
 local RemotesFolder = ReplicatedStorage and ReplicatedStorage:FindFirstChild("Remotes")
-local SharedFolder = ReplicatedStorage and ReplicatedStorage:FindFirstChild("Shared")
 local ClientFolder = ReplicatedStorage and ReplicatedStorage:FindFirstChild("Client")
 
 local RF = {}
@@ -142,49 +134,7 @@ if RemotesFolder then
     end
 end
 
-local DefsMod = SharedFolder and safeRequire(SharedFolder:FindFirstChild("Defs"))
-local UIMod = ClientFolder and safeRequire(ClientFolder:FindFirstChild("UI"))
 local FieldMod = ClientFolder and safeRequire(ClientFolder:FindFirstChild("Field"))
-local MenusMod = ClientFolder and safeRequire(ClientFolder:FindFirstChild("Menus"))
-
-local BannerEntries = {
-    { key = "1", id = "goldenage", label = "THE GOLDEN AGE", tag = "LIMITED MYTHIC" },
-    { key = "2", id = "cloverrivals", label = "CLOVER RIVALS", tag = "LIMITED MYTHIC" },
-    { key = "3", id = "tempest", label = "TEMPEST FLAMES", tag = "RATE UP" },
-    { key = "4", id = "magus", label = "THORNS AND MAGIC", tag = "RATE UP" },
-    { key = "5", id = "greattomb", label = "THE GREAT TOMB", tag = "FEATURED" },
-    { key = "6", id = "adolla", label = "ADOLLA BURST", tag = "FEATURED" },
-}
-
-do
-    if type(DefsMod) == "table" and type(DefsMod.Banners) == "table" then
-        local loaded = {}
-        for k, v in pairs(DefsMod.Banners) do
-            if type(v) == "table" then
-                local bKey = tostring(k)
-                local bId = tostring(v.id or v.Id or k)
-                local bName = tostring(v.name or v.Name or bId):upper()
-                local bTag = tostring(v.tag or v.Tag or "")
-                table.insert(loaded, {
-                    key = bKey,
-                    id = bId,
-                    label = bName,
-                    tag = bTag,
-                })
-            end
-        end
-        if #loaded > 0 then
-            table.sort(loaded, function(a, b)
-                local na, nb = tonumber(a.key), tonumber(b.key)
-                if na and nb then return na < nb end
-                if na then return true end
-                if nb then return false end
-                return tostring(a.key) < tostring(b.key)
-            end)
-            BannerEntries = loaded
-        end
-    end
-end
 
 local function invokeSafe(rf, ...)
     if not (rf and rf:IsA("RemoteFunction")) then return false, nil end
@@ -205,35 +155,15 @@ local function fireSafe(re, ...)
 end
 
 -- ======================================================
---  STATE & COUNTERS
+--  STATE
 -- ======================================================
 local state = {
-    autoRoll = false,
-    rollCount = 1,
-    selectedBannerIdx = 1,
+    notifyEnabled = true,
     autoBattle = false,
     autoSpecial = false,
     autoSpeed = false,
-    autoClaim = false,
-    autoMode = false,
-    selectedMode = "Story",
-    autoUpgrade = false,
-    upgradeArgs = {
-        CONFIG.DEFAULT_UPGRADE_ARGS[1],
-        CONFIG.DEFAULT_UPGRADE_ARGS[2],
-        CONFIG.DEFAULT_UPGRADE_ARGS[3],
-        CONFIG.DEFAULT_UPGRADE_ARGS[4],
-    },
-    autoAwaken = false,
-    awakenStage = 1,
-    autoEquipGear = false,
-    notifyEnabled = true,
-    totalRolls = 0,
-    totalBattles = 0,
-    totalClaims = 0,
-    totalUpgrades = 0,
-    totalAwakens = 0,
-    totalGearActions = 0,
+    battleCycles = 0,
+    lastTargetLabel = "-",
 }
 
 -- ======================================================
@@ -588,14 +518,14 @@ topBottomLine.Position = UDim2.new(0, 0, 1, -1)
 topBottomLine.BackgroundColor3 = C.BORDER
 topBottomLine.BorderSizePixel = 0
 topBottomLine.ZIndex = 103
-topBottomLine.Parent = topBar
+topBar.Parent = topBar
 
 local topSubLbl = Instance.new("TextLabel")
 topSubLbl.Size = UDim2.new(1, -90, 1, 0)
 topSubLbl.Position = UDim2.fromOffset(12, 0)
 topSubLbl.BackgroundTransparency = 1
 topSubLbl.Active = true
-topSubLbl.Text = "Ready • Power: " .. tostring(lp:GetAttribute("Power") or "0")
+topSubLbl.Text = "Ready • Battle: OFF"
 topSubLbl.TextColor3 = C.TEXT
 topSubLbl.Font = FONT.SEMI
 topSubLbl.TextSize = 9
@@ -704,7 +634,7 @@ local function createSidebarTab(key, labelText, iconGlyph, order)
     return page
 end
 
-local pageMain = createSidebarTab("main", "Main", "⌂", 1)
+local pagePlay = createSidebarTab("play", "Play", "▶", 1)
 local pageAuto = createSidebarTab("automation", "Automation", "⚙", 2)
 local pageLive = createSidebarTab("livestatus", "Live Status", "〰", 3)
 local pageMisc = createSidebarTab("misc", "Misc", "❖", 4)
@@ -770,116 +700,139 @@ local function createPillToggleRow(parent, order, labelText)
     return { button = row, label = lbl, setState = setState }
 end
 
-local function createActionButton(parent, order, text, accentColor)
-    local b = Instance.new("TextButton")
-    b.LayoutOrder = order
-    b.Size = UDim2.new(1, 0, 0, 28)
-    b.BackgroundColor3 = C.BG_CARD
-    b.Text = text
-    b.TextColor3 = accentColor or C.TEXT
-    b.Font = FONT.BOLD
-    b.TextSize = 10
-    b.AutoButtonColor = true
-    b.ZIndex = 104
-    b.Parent = parent
-    addCorner(b, 7)
-    addStroke(b, C.BORDER, 1)
-    return b
-end
-
-local function getCurrentBanner()
-    return BannerEntries[state.selectedBannerIdx] or BannerEntries[1]
-end
-
-local function formatBannerButtonText(entry)
-    if not entry then return "  ⟳ Banner: -" end
-    return "  ⟳ Banner: " .. tostring(entry.label) .. " [" .. tostring(entry.key) .. "]"
-end
-
 -- ======================================================
---  TAB 1: MAIN (AUTO ROLL & AUTO BATTLE)
+--  TAB PLAY: AUTO BATTLE & HIGHEST HP TARGET
 -- ======================================================
-local rollSwitch = createPillToggleRow(pageMain, 1, "Auto Summon / Roll")
-local bannerBtn = createActionButton(pageMain, 2, formatBannerButtonText(getCurrentBanner()), C.ACCENT_CYAN)
-bannerBtn.TextXAlignment = Enum.TextXAlignment.Left
-local countBtn = createActionButton(pageMain, 3, "  ⟳ Roll Mode: 1x", C.TEXT)
-countBtn.TextXAlignment = Enum.TextXAlignment.Left
-local battleSwitch = createPillToggleRow(pageMain, 4, "Auto Battle & Target")
-local specialSwitch = createPillToggleRow(pageMain, 5, "Auto Special Skill")
-local speedSwitch = createPillToggleRow(pageMain, 6, "Auto Battle Speed")
+local battleSwitch = createPillToggleRow(pagePlay, 1, "Auto Battle (Max HP)")
+local specialSwitch = createPillToggleRow(pagePlay, 2, "Auto Special Skill")
+local speedSwitch = createPillToggleRow(pagePlay, 3, "Auto Battle Speed")
 
--- ======================================================
---  TAB 2: AUTOMATION (UPGRADE, AWAKEN, GEAR, CLAIM & MODE)
--- ======================================================
-local upgradeSwitch = createPillToggleRow(pageAuto, 1, "Auto Upgrade (Level)")
-local upgradeTargetInput = Instance.new("TextBox")
-upgradeTargetInput.LayoutOrder = 2
-upgradeTargetInput.Size = UDim2.new(1, 0, 0, 26)
-upgradeTargetInput.BackgroundColor3 = C.BG_INPUT
-upgradeTargetInput.Text = table.concat(state.upgradeArgs, ",")
-upgradeTargetInput.PlaceholderText = "Format: scroll,avenger,s,1"
-upgradeTargetInput.TextColor3 = C.TEXT
-upgradeTargetInput.PlaceholderColor3 = C.MUTED
-upgradeTargetInput.Font = FONT.SEMI
-upgradeTargetInput.TextSize = 9
-upgradeTargetInput.ClearTextOnFocus = false
-upgradeTargetInput.ZIndex = 104
-upgradeTargetInput.Parent = pageAuto
-addCorner(upgradeTargetInput, 6)
-addStroke(upgradeTargetInput, C.BORDER, 1)
+local infoCard = Instance.new("Frame")
+infoCard.LayoutOrder = 4
+infoCard.Size = UDim2.new(1, 0, 0, 48)
+infoCard.BackgroundColor3 = C.BG_CARD
+infoCard.BorderSizePixel = 0
+infoCard.ZIndex = 104
+infoCard.Parent = pagePlay
+addCorner(infoCard, 7)
+addStroke(infoCard, C.BORDER, 1)
 
-local awakenSwitch = createPillToggleRow(pageAuto, 3, "Auto Awaken (Stage 1)")
-local awakenStageBtn = createActionButton(pageAuto, 4, "  ⟳ Awaken Stage: 1 (Lv60 • 3K Gems)", C.ACCENT_CYAN)
-awakenStageBtn.TextXAlignment = Enum.TextXAlignment.Left
-local equipGearSwitch = createPillToggleRow(pageAuto, 5, "Auto Equipment Gear")
-local claimSwitch = createPillToggleRow(pageAuto, 6, "Auto Claim Rewards")
-local modeSwitch = createPillToggleRow(pageAuto, 7, "Auto Mode Loop")
-local modeSelectBtn = createActionButton(pageAuto, 8, "  ⟳ Mode: Story", C.ACCENT_CYAN)
-modeSelectBtn.TextXAlignment = Enum.TextXAlignment.Left
-
--- ======================================================
---  TAB 3: LIVE STATUS
--- ======================================================
-local statusCard = Instance.new("Frame")
-statusCard.LayoutOrder = 1
-statusCard.Size = UDim2.new(1, 0, 0, 112)
-statusCard.BackgroundColor3 = C.BG_CARD
-statusCard.BorderSizePixel = 0
-statusCard.ZIndex = 104
-statusCard.Parent = pageLive
-addCorner(statusCard, 8)
-addStroke(statusCard, C.BORDER, 1)
-
-local statusLines = {}
-for i = 1, 5 do
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, -16, 0, 18)
-    l.Position = UDim2.fromOffset(10, 8 + ((i - 1) * 19))
-    l.BackgroundTransparency = 1
-    l.Text = "-"
-    l.TextColor3 = C.TEXT
-    l.Font = FONT.SEMI
-    l.TextSize = 10
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.TextTruncate = Enum.TextTruncate.AtEnd
-    l.ZIndex = 105
-    l.Parent = statusCard
-    statusLines[i] = l
-end
-
--- ======================================================
---  TAB 4: MISC
--- ======================================================
-local toastSwitch = createPillToggleRow(pageMisc, 1, "Toast Notifikasi")
-toastSwitch.setState(true)
-local codeBtn = createActionButton(pageMisc, 2, "Redeem Common Codes", C.SUCCESS)
+local infoLbl = Instance.new("TextLabel")
+infoLbl.Size = UDim2.new(1, -16, 1, -8)
+infoLbl.Position = UDim2.fromOffset(8, 4)
+infoLbl.BackgroundTransparency = 1
+infoLbl.Text = "Target: - | Cycles: 0"
+infoLbl.TextColor3 = C.MUTED
+infoLbl.Font = FONT.SEMI
+infoLbl.TextSize = 9
+infoLbl.TextWrapped = true
+infoLbl.TextXAlignment = Enum.TextXAlignment.Left
+infoLbl.TextYAlignment = Enum.TextYAlignment.Top
+infoLbl.ZIndex = 105
+infoLbl.Parent = infoCard
 
 do
-    local t = tabButtons["main"]
+    local t = tabButtons["play"]
     t.btn.BackgroundColor3 = C.ACTIVE_GREEN
     t.lbl.Font = FONT.BOLD
-    tabPages["main"].Visible = true
+    tabPages["play"].Visible = true
 end
+
+local function pickHighestHpFoe()
+    local foeView = FieldMod and type(FieldMod.views) == "table" and FieldMod.views
+    if not foeView then return nil, nil end
+
+    local bestId = nil
+    local bestHp = -math.huge
+    local bestMaxHp = -math.huge
+    local bestName = nil
+
+    for foeId, v in pairs(foeView) do
+        if type(v) == "table" and v.side == "foe" and v.alive == true then
+            local hp = tonumber(v.hp) or 0
+            local maxHp = tonumber(v.maxHp) or hp
+            if hp > 0 then
+                if (hp > bestHp) or (hp == bestHp and maxHp > bestMaxHp) then
+                    bestHp = hp
+                    bestMaxHp = maxHp
+                    bestId = v.id or foeId
+                    bestName = tostring((type(v.form) == "table" and v.form.name) or (type(v.def) == "table" and v.def.name) or v.key or bestId)
+                end
+            end
+        end
+    end
+
+    if bestId ~= nil then
+        return bestId, string.format("%s (%d HP)", bestName or tostring(bestId), math.floor(bestHp))
+    end
+    return nil, nil
+end
+
+local function refreshPlayStatus()
+    infoLbl.Text = string.format(
+        "Target: %s | Cycles: %d",
+        state.lastTargetLabel,
+        state.battleCycles
+    )
+    topSubLbl.Text = string.format(
+        "Battle: %s | %s",
+        state.autoBattle and "ON" or "OFF",
+        state.lastTargetLabel
+    )
+end
+
+task.spawn(function()
+    while gui and gui.Parent do
+        if state.autoBattle then
+            if RE.Target then
+                local bestId, targetDesc = pickHighestHpFoe()
+                if bestId ~= nil then
+                    fireSafe(RE.Target, bestId)
+                    state.lastTargetLabel = targetDesc
+                else
+                    state.lastTargetLabel = "No alive foe"
+                end
+            end
+            if RE.Battle then
+                fireSafe(RE.Battle)
+            end
+            if state.autoSpecial and RE.Special then
+                fireSafe(RE.Special)
+            end
+            if state.autoSpeed and RF.Speed then
+                invokeSafe(RF.Speed)
+            end
+            state.battleCycles += 1
+            refreshPlayStatus()
+            task.wait(CONFIG.BATTLE_DELAY)
+        else
+            task.wait(0.25)
+        end
+    end
+end)
+
+battleSwitch.button.MouseButton1Click:Connect(function()
+    state.autoBattle = not state.autoBattle
+    battleSwitch.setState(state.autoBattle)
+    if not state.autoBattle then
+        state.lastTargetLabel = "-"
+    end
+    pushToast("Auto Battle", state.autoBattle and "Aktif (Prioritas HP Tertinggi)" or "Nonaktif", state.autoBattle and C.SUCCESS or C.MUTED)
+    refreshPlayStatus()
+end)
+
+specialSwitch.button.MouseButton1Click:Connect(function()
+    state.autoSpecial = not state.autoSpecial
+    specialSwitch.setState(state.autoSpecial)
+end)
+
+speedSwitch.button.MouseButton1Click:Connect(function()
+    state.autoSpeed = not state.autoSpeed
+    speedSwitch.setState(state.autoSpeed)
+    if state.autoSpeed and RF.Speed then
+        invokeSafe(RF.Speed)
+    end
+end)
 
 -- ======================================================
 --  DRAG & MINIMIZE
@@ -1013,370 +966,11 @@ do
     end)
 end
 
--- ======================================================
---  UPGRADE, AWAKEN & GEAR HELPERS
--- ======================================================
-local AWAKEN_STAGE_INFO = {
-    [1] = "1 (Lv60 • 3K Gems)",
-    [2] = "2 (Lv60 • 5K Gems)",
-    [3] = "3 (Lv60 • 10K Gems)",
-    [4] = "4 (Lv60 • 1 Medal)",
-}
-
-local function parseUpgradeArgsFromInput()
-    local raw = tostring(upgradeTargetInput.Text or "")
-    local parts = {}
-    for token in raw:gmatch("[^,;|]+") do
-        local cleaned = token:match("^%s*(.-)%s*$")
-        if cleaned and cleaned ~= "" then
-            table.insert(parts, cleaned)
-        end
-    end
-    if #parts > 0 then
-        state.upgradeArgs = parts
-    else
-        state.upgradeArgs = { "scroll", "avenger", "s", "1" }
-    end
-end
-
-local function canAttemptAwakenStage(stageNum)
-    local lvl = tonumber(lp:GetAttribute("Level")) or 0
-    if type(DefsMod) == "table" and type(DefsMod.Awaken) == "table" then
-        local req = DefsMod.Awaken[stageNum] or DefsMod.Awaken[tostring(stageNum)]
-        if type(req) == "table" and tonumber(req.level) then
-            if lvl < tonumber(req.level) then
-                return false, "Butuh Lv." .. tostring(req.level) .. " (sekarang Lv." .. tostring(lvl) .. ")"
-            end
-        end
-    end
-    return true, "Syarat level terpenuhi"
-end
-
--- Memicu UI Gear secara aman tanpa menembak RF.Gear dengan argumen tebakan
-local function runAutoGearStep()
-    local acted = false
-    if type(MenusMod) == "table" and type(MenusMod.RefreshGear) == "function" then
-        pcall(function() MenusMod.RefreshGear() end)
-        acted = true
-    end
-    if type(firesignal) == "function" and pgui then
-        local hud = pgui:FindFirstChild("RollBrawl") and pgui.RollBrawl:FindFirstChild("HUD")
-        local shortGear = hud
-            and hud:FindFirstChild("Team")
-            and hud.Team:FindFirstChild("panel")
-            and hud.Team.panel:FindFirstChild("Shortcuts")
-            and hud.Team.panel.Shortcuts:FindFirstChild("Short_gear")
-        if shortGear and shortGear:IsA("GuiButton") and shortGear.Visible then
-            pcall(function() firesignal(shortGear.MouseButton1Click) end)
-            acted = true
-        end
-    end
-    state.totalGearActions += 1
-    return acted
-end
-
--- ======================================================
---  GAMEPLAY LOOPS
--- ======================================================
-local function refreshLiveStatus()
-    local pwr = tostring(lp:GetAttribute("Power") or "0")
-    local lvl = tostring(lp:GetAttribute("Level") or "0")
-    local b = getCurrentBanner()
-    statusLines[1].Text = "Power : " .. pwr .. "  |  Level : " .. lvl
-    statusLines[2].Text = "Banner : " .. tostring(b and b.label or "-")
-    statusLines[3].Text = "Roll : " .. (state.autoRoll and ("ON (" .. state.rollCount .. "x)") or "OFF")
-        .. "  |  Battle : " .. (state.autoBattle and "ON" or "OFF")
-    statusLines[4].Text = "Upgrade : " .. (state.autoUpgrade and "ON" or "OFF")
-        .. "  |  Gear : " .. (state.autoEquipGear and "ON" or "OFF")
-    statusLines[5].Text = "Upgrades : " .. tostring(state.totalUpgrades) .. "  |  GearSteps : " .. tostring(state.totalGearActions)
-    topSubLbl.Text = string.format("Pwr:%s | Lv:%s | %s", pwr, lvl, tostring(b and b.label or "Banner"))
-end
-
--- Loop Auto Roll
-task.spawn(function()
-    while gui and gui.Parent do
-        if state.autoRoll and RF.Roll then
-            local b = getCurrentBanner()
-            local numKey = b and tonumber(b.key)
-            local targetId = (numKey ~= nil) and numKey or (b and b.id) or 1
-            local ok = invokeSafe(RF.Roll, targetId, state.rollCount)
-            if not ok and b and b.id then
-                invokeSafe(RF.Roll, b.id, state.rollCount)
-            end
-            state.totalRolls += state.rollCount
-            refreshLiveStatus()
-            task.wait(CONFIG.ROLL_DELAY)
-        else
-            task.wait(0.25)
-        end
-    end
-end)
-
--- Loop Auto Battle / Target / Special / Speed
-task.spawn(function()
-    while gui and gui.Parent do
-        if state.autoBattle then
-            if RE.Target then
-                local foeView = FieldMod and type(FieldMod.views) == "table" and FieldMod.views
-                if foeView then
-                    for foeId, v in pairs(foeView) do
-                        if type(v) == "table" and v.alive ~= false then
-                            fireSafe(RE.Target, foeId)
-                            break
-                        end
-                    end
-                else
-                    fireSafe(RE.Target)
-                end
-            end
-            if RE.Battle then
-                fireSafe(RE.Battle)
-            end
-            if state.autoSpecial and RE.Special then
-                fireSafe(RE.Special)
-            end
-            if state.autoSpeed and RF.Speed then
-                invokeSafe(RF.Speed)
-            end
-            state.totalBattles += 1
-            refreshLiveStatus()
-            task.wait(CONFIG.BATTLE_DELAY)
-        else
-            task.wait(0.25)
-        end
-    end
-end)
-
--- Loop Auto Upgrade
-task.spawn(function()
-    while gui and gui.Parent do
-        if state.autoUpgrade and RF.Level then
-            parseUpgradeArgsFromInput()
-            local ok = invokeSafe(RF.Level, table.unpack(state.upgradeArgs))
-            if ok then
-                state.totalUpgrades += 1
-                refreshLiveStatus()
-            end
-            task.wait(CONFIG.UPGRADE_INTERVAL)
-        else
-            task.wait(0.25)
-        end
-    end
-end)
-
--- Loop Auto Awaken
-task.spawn(function()
-    while gui and gui.Parent do
-        if state.autoAwaken and RF.Evolve then
-            local okReq, reason = canAttemptAwakenStage(state.awakenStage)
-            if okReq then
-                local okInv = invokeSafe(RF.Evolve, state.awakenStage)
-                if okInv then
-                    state.totalAwakens += 1
-                    refreshLiveStatus()
-                end
-            else
-                pushToast("Auto Awaken Tunggu", reason, C.ACCENT_CYAN)
-            end
-            task.wait(CONFIG.AWAKEN_INTERVAL)
-        else
-            task.wait(0.3)
-        end
-    end
-end)
-
--- Loop Auto Equipment Gear
-task.spawn(function()
-    while gui and gui.Parent do
-        if state.autoEquipGear then
-            runAutoGearStep()
-            refreshLiveStatus()
-            task.wait(CONFIG.GEAR_INTERVAL)
-        else
-            task.wait(0.3)
-        end
-    end
-end)
-
--- Loop Auto Claim
-task.spawn(function()
-    while gui and gui.Parent do
-        if state.autoClaim then
-            if RF.Claim then
-                invokeSafe(RF.Claim)
-            end
-            if RE.Afk then
-                fireSafe(RE.Afk, "Claim")
-            end
-            state.totalClaims += 1
-            refreshLiveStatus()
-        end
-        task.wait(CONFIG.CLAIM_INTERVAL)
-    end
-end)
-
--- Loop Auto Mode
-local ModesCycle = { "Story", "Dungeon", "Raid", "WorldBoss" }
-task.spawn(function()
-    while gui and gui.Parent do
-        if state.autoMode then
-            local targetRf = RF[state.selectedMode]
-            if targetRf then
-                invokeSafe(targetRf)
-            end
-        end
-        task.wait(CONFIG.MODE_INTERVAL)
-    end
-end)
-
--- ======================================================
---  BUTTON CONNECTIONS
--- ======================================================
-rollSwitch.button.MouseButton1Click:Connect(function()
-    state.autoRoll = not state.autoRoll
-    rollSwitch.setState(state.autoRoll)
-    if type(UIMod) == "table" and type(UIMod.ToggleAutoSummon) == "function" then
-        pcall(function() UIMod.ToggleAutoSummon(state.autoRoll) end)
-    end
-    local b = getCurrentBanner()
-    pushToast(
-        "Auto Summon",
-        state.autoRoll and ("Aktif • " .. tostring(b and b.label or "")) or "Nonaktif",
-        state.autoRoll and C.SUCCESS or C.MUTED
-    )
-    refreshLiveStatus()
-end)
-
-bannerBtn.MouseButton1Click:Connect(function()
-    state.selectedBannerIdx = (state.selectedBannerIdx % #BannerEntries) + 1
-    local b = getCurrentBanner()
-    bannerBtn.Text = formatBannerButtonText(b)
-    if b and b.tag and b.tag ~= "" then
-        pushToast("Banner: " .. tostring(b.label), tostring(b.tag), C.ACCENT_CYAN)
-    end
-    refreshLiveStatus()
-end)
-
-countBtn.MouseButton1Click:Connect(function()
-    state.rollCount = (state.rollCount == 1) and 10 or 1
-    countBtn.Text = "  ⟳ Roll Mode: " .. tostring(state.rollCount) .. "x"
-    refreshLiveStatus()
-end)
-
-battleSwitch.button.MouseButton1Click:Connect(function()
-    state.autoBattle = not state.autoBattle
-    battleSwitch.setState(state.autoBattle)
-    pushToast("Auto Battle", state.autoBattle and "Aktif" or "Nonaktif", state.autoBattle and C.SUCCESS or C.MUTED)
-    refreshLiveStatus()
-end)
-
-specialSwitch.button.MouseButton1Click:Connect(function()
-    state.autoSpecial = not state.autoSpecial
-    specialSwitch.setState(state.autoSpecial)
-end)
-
-speedSwitch.button.MouseButton1Click:Connect(function()
-    state.autoSpeed = not state.autoSpeed
-    speedSwitch.setState(state.autoSpeed)
-    if state.autoSpeed and RF.Speed then
-        invokeSafe(RF.Speed)
-    end
-end)
-
-upgradeSwitch.button.MouseButton1Click:Connect(function()
-    parseUpgradeArgsFromInput()
-    state.autoUpgrade = not state.autoUpgrade
-    upgradeSwitch.setState(state.autoUpgrade)
-    pushToast(
-        "Auto Upgrade",
-        state.autoUpgrade and ("Aktif (" .. table.concat(state.upgradeArgs, ",") .. ")") or "Nonaktif",
-        state.autoUpgrade and C.SUCCESS or C.MUTED
-    )
-    refreshLiveStatus()
-end)
-
-upgradeTargetInput.FocusLost:Connect(function()
-    parseUpgradeArgsFromInput()
-    upgradeTargetInput.Text = table.concat(state.upgradeArgs, ",")
-end)
-
-awakenSwitch.button.MouseButton1Click:Connect(function()
-    state.autoAwaken = not state.autoAwaken
-    awakenSwitch.setState(state.autoAwaken)
-    pushToast("Auto Awaken", state.autoAwaken and ("Aktif • Stage " .. tostring(state.awakenStage)) or "Nonaktif", state.autoAwaken and C.SUCCESS or C.MUTED)
-    refreshLiveStatus()
-end)
-
-awakenStageBtn.MouseButton1Click:Connect(function()
-    state.awakenStage = (state.awakenStage % 4) + 1
-    awakenStageBtn.Text = "  ⟳ Awaken Stage: " .. tostring(AWAKEN_STAGE_INFO[state.awakenStage] or state.awakenStage)
-    refreshLiveStatus()
-end)
-
-equipGearSwitch.button.MouseButton1Click:Connect(function()
-    state.autoEquipGear = not state.autoEquipGear
-    equipGearSwitch.setState(state.autoEquipGear)
-    if state.autoEquipGear then
-        runAutoGearStep()
-        pushToast("Auto Equipment Gear", "Aktif (mode aman UI Gear)", C.ACCENT_CYAN)
-    else
-        pushToast("Auto Equipment Gear", "Nonaktif", C.MUTED)
-    end
-    refreshLiveStatus()
-end)
-
-claimSwitch.button.MouseButton1Click:Connect(function()
-    state.autoClaim = not state.autoClaim
-    claimSwitch.setState(state.autoClaim)
-end)
-
-modeSwitch.button.MouseButton1Click:Connect(function()
-    state.autoMode = not state.autoMode
-    modeSwitch.setState(state.autoMode)
-end)
-
-modeSelectBtn.MouseButton1Click:Connect(function()
-    local curIdx = 1
-    for i, m in ipairs(ModesCycle) do
-        if m == state.selectedMode then curIdx = i break end
-    end
-    state.selectedMode = ModesCycle[(curIdx % #ModesCycle) + 1]
-    modeSelectBtn.Text = "  ⟳ Mode: " .. state.selectedMode
-    refreshLiveStatus()
-end)
-
-toastSwitch.button.MouseButton1Click:Connect(function()
-    state.notifyEnabled = not state.notifyEnabled
-    toastSwitch.setState(state.notifyEnabled)
-end)
-
-codeBtn.MouseButton1Click:Connect(function()
-    if not RF.Code then
-        pushToast("Codes", "Remote Code tidak ditemukan", C.MUTED)
-        return
-    end
-    local sampleCodes = { "RELEASE", "UPDATE3", "PIXEL", "WELCOME", "FREEGEMS" }
-    for _, cName in ipairs(sampleCodes) do
-        invokeSafe(RF.Code, cName)
-    end
-    pushToast("Codes", "Mencoba redeem kode umum", C.SUCCESS)
-end)
-
-refreshLiveStatus()
-local attrConn = lp.AttributeChanged:Connect(refreshLiveStatus)
-
 for _, tbl in ipairs({ gEnv, _G }) do
     if type(tbl) == "table" then
         tbl.RamHubPixelShutdown = function()
-            state.autoRoll = false
             state.autoBattle = false
-            state.autoClaim = false
-            state.autoMode = false
-            state.autoUpgrade = false
-            state.autoAwaken = false
-            state.autoEquipGear = false
             if telemetryConn then pcall(function() telemetryConn:Disconnect() end) end
-            if attrConn then pcall(function() attrConn:Disconnect() end) end
             pcall(function() if gui then gui:Destroy() end end)
         end
     end
