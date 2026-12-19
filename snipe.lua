@@ -160,6 +160,11 @@ local function addStroke(inst, color, thickness)
     return s
 end
 
+local function normalizeTierKey(tierName)
+    if type(tierName) ~= "string" then return "" end
+    return (tierName:lower():match("^%s*(.-)%s*$") or "")
+end
+
 local TIER_RANK = {
     ["common"] = 1,
     ["uncommon"] = 2,
@@ -176,8 +181,8 @@ local TIER_RANK = {
     ["ethereal"] = 11,
     ["cosmic"] = 12,
     ["eternal"] = 13,
-    ["infinity"] = 14,
     ["infinite"] = 14,
+    ["infinity"] = 14,
     ["mystery"] = 15,
     ["scaled"] = 16,
     ["event"] = 17,
@@ -200,8 +205,7 @@ local SECRET_RANK = 8
 local nextDynamicAboveRank = 20
 
 local function getTierRank(tierName)
-    if type(tierName) ~= "string" then return 0 end
-    local low = tierName:lower():match("^%s*(.-)%s*$") or ""
+    local low = normalizeTierKey(tierName)
     if low == "" then return 0 end
     if TIER_RANK[low] then
         return TIER_RANK[low]
@@ -252,8 +256,10 @@ end
 -- Auto-sync TIER_RANK & SECRET_RANK dari Eggs.TierRank resmi game
 if EggsMod and type(EggsMod.TierRank) == "table" then
     for tName, rVal in pairs(EggsMod.TierRank) do
-        if type(tName) == "string" and tonumber(rVal) then
-            TIER_RANK[tName:lower()] = tonumber(rVal)
+        local key = normalizeTierKey(tName)
+        local rankNum = tonumber(rVal)
+        if key ~= "" and rankNum then
+            TIER_RANK[key] = rankNum
         end
     end
     if TIER_RANK["secret"] then
@@ -440,6 +446,7 @@ local function buildCreatureDatabase()
         ["kingdom"] = 75000000000,
         ["myth"] = 300000000000,
         ["alien planet"] = 2000000000000,
+        ["subzero"] = 2000000000000,
     }
 
     local officialStages = nil
@@ -493,7 +500,8 @@ local function buildCreatureDatabase()
         local fallbackStageList = {
             "Farm", "Forest", "Savanna", "Jungle", "Desert", "Snow",
             "Swamp", "Ocean", "Deep Sea", "Dino", "Circus", "Spooky",
-            "Volcano", "Sakura", "Robot City", "Kingdom", "Myth", "Alien Planet"
+            "Volcano", "Sakura", "Robot City", "Kingdom", "Myth", "Alien Planet",
+            "Subzero"
         }
         for _, stName in ipairs(fallbackStageList) do
             registerStageName(stName, canonicalRangeByName[stName:lower()] or 0)
@@ -562,8 +570,9 @@ local function buildCreatureDatabase()
                     end
                 end
 
-                if not seenTier[tierName:lower()] then
-                    seenTier[tierName:lower()] = true
+                local tKey = normalizeTierKey(tierName)
+                if tKey ~= "" and not seenTier[tKey] then
+                    seenTier[tKey] = true
                     table.insert(AvailableTiers, tierName)
                 end
             end
@@ -580,8 +589,9 @@ local function buildCreatureDatabase()
         "Cosmic", "Eternal", "Infinite", "Infinity", "Mystery", "Scaled"
     }
     for _, tName in ipairs(defaultTiers) do
-        if not seenTier[tName:lower()] then
-            seenTier[tName:lower()] = true
+        local tKey = normalizeTierKey(tName)
+        if tKey ~= "" and not seenTier[tKey] then
+            seenTier[tKey] = true
             table.insert(AvailableTiers, tName)
         end
     end
@@ -687,7 +697,7 @@ local function getUnlockedTiersMap()
         if info.stage ~= "" then
             hasDbStage = true
             if isStageUnlocked(info.stage, nil) then
-                unlockedTiers[info.tier:lower()] = true
+                unlockedTiers[normalizeTierKey(info.tier)] = true
             end
         end
     end
@@ -702,14 +712,14 @@ local function getUnlockedTiersMap()
                 local pp = model:IsA("Model") and (model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")) or model
                 local pos = (pp and pp:IsA("BasePart")) and pp.Position or nil
                 if isStageUnlocked(stageName, pos) then
-                    unlockedTiers[tierName:lower()] = true
+                    unlockedTiers[normalizeTierKey(tierName)] = true
                 end
             end
         end
     end
 
     if not hasDbStage and next(unlockedTiers) == nil then
-        for _, t in ipairs(AvailableTiers) do unlockedTiers[t:lower()] = true end
+        for _, t in ipairs(AvailableTiers) do unlockedTiers[normalizeTierKey(t)] = true end
     end
 
     return unlockedTiers
@@ -1123,13 +1133,13 @@ local function resolvePetRarity(pet)
     if EggsMod and type(EggsMod.tierOf) == "function" then
         local okT, tVal = pcall(function() return EggsMod.tierOf(cleanName) end)
         if okT and type(tVal) == "string" and tVal ~= "" then
-            return tVal:lower()
+            return normalizeTierKey(tVal)
         end
     end
 
     local dbInfo = CreatureDB[cleanName:lower()]
     if dbInfo and dbInfo.tier and dbInfo.tier ~= "" then
-        return dbInfo.tier:lower()
+        return normalizeTierKey(dbInfo.tier)
     end
 
     return nil
@@ -1208,7 +1218,7 @@ end
 local function isTargetMatched(speciesName, tierName)
     local tierOk = true
     if getSelectedTierCount() > 0 then
-        tierOk = (selectedTiers[tierName:lower()] == true)
+        tierOk = (selectedTiers[normalizeTierKey(tierName)] == true)
     end
     local speciesOk = true
     if getSelectedSpeciesCount() > 0 then
@@ -2282,7 +2292,7 @@ local tierCycleCursor = {}
 local function pickSampleAnimalForTier(tierKey)
     local matching = {}
     for _, info in ipairs(CreatureEntries) do
-        if info.tier and info.tier:lower() == tierKey then
+        if normalizeTierKey(info.tier) == tierKey then
             table.insert(matching, {
                 shown = tostring(info.shown or info.name),
                 raw = tostring(info.name or info.shown),
@@ -2321,8 +2331,7 @@ local function rebuildAboveSecretList()
     aboveSecretList = {}
 
     local function tryAddTier(rawTier)
-        if type(rawTier) ~= "string" or rawTier == "" then return end
-        local low = rawTier:lower():match("^%s*(.-)%s*$") or ""
+        local low = normalizeTierKey(rawTier)
         if low == "" or low == "unknown" then return end
         local rk = getTierRank(low)
         if rk > SECRET_RANK and not seen[low] then
@@ -2637,7 +2646,7 @@ do
 
     local function ensureTierTrackedIfAboveSecret(tierName, rankNum)
         if not isAboveSecret(tierName, rankNum) then return nil end
-        local low = tostring(tierName):lower():match("^%s*(.-)%s*$") or ""
+        local low = normalizeTierKey(tierName)
         if low == "" then return nil end
         if not nextByTier[low] then
             rebuildAboveSecretList()
@@ -3159,7 +3168,7 @@ renderRarityChips = function()
     else
         local names = {}
         for _, t in ipairs(AvailableTiers) do
-            if selectedTiers[t:lower()] then table.insert(names, t) end
+            if selectedTiers[normalizeTierKey(t)] then table.insert(names, t) end
         end
         rarityDropBtn.Text = "  " .. arrow .. " Rarity: " .. table.concat(names, ", ")
     end
@@ -3181,7 +3190,7 @@ renderRarityChips = function()
     end)
 
     for _, tierName in ipairs(AvailableTiers) do
-        local key = tierName:lower()
+        local key = normalizeTierKey(tierName)
         local isTierUnlocked = (unlockedTiersMap[key] == true)
         local isSel = isTierUnlocked and (selectedTiers[key] == true)
 
@@ -3233,13 +3242,13 @@ renderSellRarityChips = function()
     else
         local names = {}
         for _, t in ipairs(AvailableTiers) do
-            if sellRarities[t:lower()] then table.insert(names, t) end
+            if sellRarities[normalizeTierKey(t)] then table.insert(names, t) end
         end
         sellRarityDropBtn.Text = "  " .. arrow .. " Sell Rarity: " .. table.concat(names, ", ")
     end
 
     for _, tierName in ipairs(AvailableTiers) do
-        local key = tierName:lower()
+        local key = normalizeTierKey(tierName)
         local isSel = (sellRarities[key] == true)
 
         local chip = Instance.new("TextButton")
@@ -3296,7 +3305,7 @@ renderAnimalList = function()
     local shown = 0
 
     for idx, entry in ipairs(uniqueList) do
-        local tierMatchesFilter = (getSelectedTierCount() == 0) or (selectedTiers[entry.tier:lower()] == true)
+        local tierMatchesFilter = (getSelectedTierCount() == 0) or (selectedTiers[normalizeTierKey(entry.tier)] == true)
         local queryMatches = (query == "") or entry.key:find(query, 1, true) or entry.tier:lower():find(query, 1, true)
 
         if tierMatchesFilter and queryMatches then
@@ -3312,7 +3321,7 @@ renderAnimalList = function()
             row.Size = UDim2.new(1, 0, 0, 22)
             row.BackgroundColor3 = isSel and C.ACTIVE_GREEN or C.BG_CARD
             row.Text = string.format(" %s [%s] %s%s (x%d)%s%s%s", isSel and "[✓]" or "[  ]", entry.tier, entry.name, rateTag, entry.count, idxTag, bestBadge, lockTag)
-            row.TextColor3 = not entry.unlocked and C.LOCKED_TXT or (isSel and C.TEXT or (TIER_COLORS[entry.tier:lower()] or C.TEXT))
+            row.TextColor3 = not entry.unlocked and C.LOCKED_TXT or (isSel and C.TEXT or (TIER_COLORS[normalizeTierKey(entry.tier)] or C.TEXT))
             row.Font = isSel and FONT.BOLD or FONT.SEMI
             row.TextSize = 9
             row.TextXAlignment = Enum.TextXAlignment.Left
