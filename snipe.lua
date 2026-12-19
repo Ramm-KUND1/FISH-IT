@@ -6,6 +6,7 @@ local CONFIG = {
     TIKI_CHECK_INTERVAL = 2.5,
     SELL_CHECK_INTERVAL = 1.8,
     SEND_SHOT_FX = false,
+    SHOOT_ANIM_MODE = "No Animation", -- "No Animation" atau "Animation"
     ICON_ASSET_ID = 82229065321568,
     NEXT_SPAWN_FALLBACK_SEC = 60,
     AUTO_RESCHEDULE_NEXT = true,
@@ -167,17 +168,19 @@ local TIER_RANK = {
     ["legendary"] = 5,
     ["mythic"] = 6,
     ["mythical"] = 6,
-    ["ancient"] = 7,
-    ["divine"] = 8,
-    ["godly"] = 8,
-    ["secret"] = 9,
-    ["mystery"] = 10,
-    ["cosmic"] = 11,
-    ["eternal"] = 12,
-    ["ethereal"] = 13,
+    ["humanoid"] = 7,
+    ["secret"] = 8,
+    ["ancient"] = 9,
+    ["divine"] = 10,
+    ["godly"] = 10,
+    ["ethereal"] = 11,
+    ["cosmic"] = 12,
+    ["eternal"] = 13,
     ["infinity"] = 14,
-    ["scaled"] = 15,
-    ["event"] = 16,
+    ["infinite"] = 14,
+    ["mystery"] = 15,
+    ["scaled"] = 16,
+    ["event"] = 17,
 }
 
 local KNOWN_NON_ABOVE_SECRET = {
@@ -188,14 +191,12 @@ local KNOWN_NON_ABOVE_SECRET = {
     ["legendary"] = true,
     ["mythic"] = true,
     ["mythical"] = true,
-    ["ancient"] = true,
-    ["divine"] = true,
-    ["godly"] = true,
+    ["humanoid"] = true,
     ["secret"] = true,
     ["unknown"] = true,
 }
 
-local SECRET_RANK = 9
+local SECRET_RANK = 8
 local nextDynamicAboveRank = 20
 
 local function getTierRank(tierName)
@@ -248,6 +249,18 @@ if sharedFolder then
     EggsMod = safeRequire(sharedFolder:FindFirstChild("Eggs"))
 end
 
+-- Auto-sync TIER_RANK & SECRET_RANK dari Eggs.TierRank resmi game
+if EggsMod and type(EggsMod.TierRank) == "table" then
+    for tName, rVal in pairs(EggsMod.TierRank) do
+        if type(tName) == "string" and tonumber(rVal) then
+            TIER_RANK[tName:lower()] = tonumber(rVal)
+        end
+    end
+    if TIER_RANK["secret"] then
+        SECRET_RANK = TIER_RANK["secret"]
+    end
+end
+
 do
     local ps = lp and lp:FindFirstChild("PlayerScripts")
     local client = ps and ps:FindFirstChild("Client")
@@ -259,19 +272,18 @@ end
 
 local indexedSet = {}
 local indexedCount = 0
+local INDEX_ATTR_NAME = "UnlockedAnimals"
+if AnimalIndexMod and type(AnimalIndexMod.Attribute) == "string" and AnimalIndexMod.Attribute ~= "" then
+    INDEX_ATTR_NAME = AnimalIndexMod.Attribute
+end
 
 local function refreshIndexedAnimalsCache()
     local nextSet = {}
     local count = 0
 
-    local attrName = "UnlockedAnimals"
-    if AnimalIndexMod and type(AnimalIndexMod.Attribute) == "string" and AnimalIndexMod.Attribute ~= "" then
-        attrName = AnimalIndexMod.Attribute
-    end
-
     local rawStr = ""
     pcall(function()
-        rawStr = tostring(lp:GetAttribute(attrName) or lp:GetAttribute("UnlockedAnimals") or "")
+        rawStr = tostring(lp:GetAttribute(INDEX_ATTR_NAME) or lp:GetAttribute("UnlockedAnimals") or "")
     end)
 
     for token in rawStr:gmatch("[^,;|]+") do
@@ -564,8 +576,8 @@ local function buildCreatureDatabase()
 
     local defaultTiers = {
         "Common", "Uncommon", "Rare", "Epic", "Legendary",
-        "Mythic", "Ancient", "Divine", "Secret", "Mystery", "Cosmic",
-        "Eternal", "Ethereal", "Infinity", "Scaled"
+        "Mythic", "Humanoid", "Secret", "Ancient", "Divine", "Ethereal",
+        "Cosmic", "Eternal", "Infinite", "Infinity", "Mystery", "Scaled"
     }
     for _, tName in ipairs(defaultTiers) do
         if not seenTier[tName:lower()] then
@@ -712,23 +724,31 @@ do
         FarmUpgrade = "FarmUpgrade", GunShopBuy = "GunShopBuy", GunShopEquip = "GunShopEquip",
         EggAction = "EggAction", HerdSpawn = "HerdSpawn", SpawnAnnounce = "SpawnAnnounce",
     }) do
-        RE[key] = Remotes and Remotes:FindFirstChild(remName)
+        local found = Remotes and Remotes:FindFirstChild(remName)
+        if not found and ReplicatedStorage then
+            pcall(function() found = ReplicatedStorage:FindFirstChild(remName, true) end)
+        end
+        RE[key] = found
     end
 end
 
 local selectedTiers = {}
 local selectedSpecies = {}
 local sellRarities = {}
-local autoSellMode = "Rarity" -- "Rarity" atau "All"
+local autoSellMode = "Rarity"
 local autoSellRunning = false
+local sellCycleBusy = false
 
 local shootRunning = false
+local shootSessionId = 0
 local autoFullIndexRunning = false
+local fullIndexSessionId = 0
 local currentIndexStageName = OrderedStages[1] or "Farm"
 local currentIndexStageNum = 1
 local currentIndexStageStatus = "Menunggu"
 local currentAppliedAimLabel = "-"
 local lastAppliedStageAimKey = ""
+local lastAppliedRatio = -1
 
 local autoPowerRunning = false
 local autoPowerSessionId = 0
@@ -739,12 +759,23 @@ local autoEquipGunEnabled = false
 local autoUpgradeTikiEnabled = false
 
 local notifyEnabled = true
+local isShuttingDown = false
 
 local currentLockedTarget = nil
 local totalShots = 0
 local totalKills = 0
 local trackedAliveMap = {}
 local shotTargetIds = {}
+local connections = {}
+
+local function trackConn(conn)
+    if conn then table.insert(connections, conn) end
+    return conn
+end
+
+local function isNoAnimationShoot()
+    return tostring(CONFIG.SHOOT_ANIM_MODE or "No Animation") ~= "Animation"
+end
 
 -- ======================================================
 --  AUTO AIM SESUAI STAGE (SINGLE RATIO VIA SCOPEUSE)
@@ -796,13 +827,15 @@ end
 
 local function applyAimForStage(stageIdx, stageName, forceApply)
     if not CONFIG.AUTO_STAGE_AIM then return end
+    local targetAim, ratio = computeStageTargetAim(stageIdx, stageName)
     local aimKey = tostring(stageIdx) .. ":" .. tostring(stageName) .. ":" .. tostring(autoFullIndexRunning)
-    if not forceApply and lastAppliedStageAimKey == aimKey then
+    local ratioChanged = math.abs(ratio - lastAppliedRatio) > 0.0001
+    if not forceApply and lastAppliedStageAimKey == aimKey and not ratioChanged then
         return
     end
 
-    local targetAim, ratio = computeStageTargetAim(stageIdx, stageName)
     lastAppliedStageAimKey = aimKey
+    lastAppliedRatio = ratio
     currentAppliedAimLabel = formatShortNumber(targetAim) .. " (" .. string.format("%.2f%%", ratio * 100) .. ")"
 
     pcall(function()
@@ -819,7 +852,7 @@ local function hookMethodSafe(tbl, methodName, bypassWhenShooting)
     if hookedFuncs[orig] then return end
 
     local replacement = function(...)
-        if (shootRunning or autoFullIndexRunning) and bypassWhenShooting() then
+        if not isShuttingDown and (shootRunning or autoFullIndexRunning) and isNoAnimationShoot() and bypassWhenShooting() then
             return
         end
         return orig(...)
@@ -862,6 +895,14 @@ do
         if scopeMod then
             hookMethodSafe(scopeMod, "enter", function() return true end)
         end
+    end
+end
+
+local function emitShotFxIfNeeded(livePos)
+    if not livePos then return end
+    if not (CONFIG.SEND_SHOT_FX or not isNoAnimationShoot()) then return end
+    if RE.ShotFx and RE.ShotFx:IsA("RemoteEvent") then
+        pcall(function() RE.ShotFx:FireServer(livePos) end)
     end
 end
 
@@ -911,7 +952,7 @@ local function getStationZoneCenter(station)
 end
 
 local function teleportToPowerStation(forceTp, sessionId)
-    if not autoPowerRunning or sessionId ~= autoPowerSessionId then return false end
+    if isShuttingDown or not autoPowerRunning or sessionId ~= autoPowerSessionId then return false end
     local char = lp.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp then return false end
@@ -924,7 +965,7 @@ local function teleportToPowerStation(forceTp, sessionId)
     if forceTp or dist > 6 then
         pcall(function() hrp.CFrame = CFrame.new(targetPos) end)
         task.wait(0.08)
-        if not autoPowerRunning or sessionId ~= autoPowerSessionId then return false end
+        if isShuttingDown or not autoPowerRunning or sessionId ~= autoPowerSessionId then return false end
     end
 
     local afkGui = pgui:FindFirstChild("AfkStation")
@@ -960,7 +1001,7 @@ local function isX2Active()
 end
 
 local function triggerPowerX2Click(sessionId)
-    if not autoPowerRunning or sessionId ~= autoPowerSessionId then return end
+    if isShuttingDown or not autoPowerRunning or sessionId ~= autoPowerSessionId then return end
     if RE.AfkBoost and RE.AfkBoost:IsA("RemoteEvent") then
         pcall(function() RE.AfkBoost:FireServer() end)
     end
@@ -1007,7 +1048,7 @@ end
 
 local function runAutoBuyBestGun()
     pcall(function()
-        if not RE.GunShopBuy then return end
+        if not (RE.GunShopBuy and RE.GunShopBuy:IsA("RemoteEvent")) then return end
         local bp = lp:FindFirstChild("Backpack")
         for i = #GunCatalog, 1, -1 do
             local gun = GunCatalog[i]
@@ -1037,13 +1078,13 @@ local function runAutoEquipBestGun()
             if bpTool and bpTool:IsA("Tool") and lp.Character then
                 local hum = lp.Character:FindFirstChildOfClass("Humanoid")
                 if hum then pcall(function() hum:EquipTool(bpTool) end) end
-                if RE.GunShopEquip then
+                if RE.GunShopEquip and RE.GunShopEquip:IsA("RemoteEvent") then
                     pcall(function() RE.GunShopEquip:FireServer(gun.id) end)
                 end
                 return
             end
 
-            if cap == "EQUIP" and RE.GunShopEquip then
+            if cap == "EQUIP" and RE.GunShopEquip and RE.GunShopEquip:IsA("RemoteEvent") then
                 pcall(function() RE.GunShopEquip:FireServer(gun.id) end)
                 return
             end
@@ -1227,6 +1268,7 @@ local TIER_COLORS = {
     ["epic"] = Color3.fromRGB(192, 132, 252),
     ["legendary"] = Color3.fromRGB(250, 204, 21),
     ["mythic"] = Color3.fromRGB(248, 113, 113),
+    ["humanoid"] = Color3.fromRGB(244, 162, 97),
     ["ancient"] = Color3.fromRGB(251, 191, 36),
     ["divine"] = Color3.fromRGB(125, 211, 252),
     ["secret"] = Color3.fromRGB(244, 114, 182),
@@ -1235,6 +1277,7 @@ local TIER_COLORS = {
     ["eternal"] = Color3.fromRGB(52, 211, 153),
     ["ethereal"] = Color3.fromRGB(103, 232, 249),
     ["infinity"] = Color3.fromRGB(253, 224, 71),
+    ["infinite"] = Color3.fromRGB(125, 211, 252),
     ["scaled"] = Color3.fromRGB(251, 113, 133),
 }
 
@@ -1286,7 +1329,7 @@ end
 
 local toastSeq = 0
 local function pushShotToast(titleText, subText, accentColor, metaInfo)
-    if not notifyEnabled or not toastHost or not toastHost.Parent then return end
+    if isShuttingDown or not notifyEnabled or not toastHost or not toastHost.Parent then return end
     toastSeq += 1
 
     local existing = {}
@@ -1571,7 +1614,7 @@ do
 
     task.spawn(function()
         local t = 0
-        while gui and gui.Parent do
+        while not isShuttingDown and gui and gui.Parent do
             local dt = RunService.RenderStepped:Wait()
             t += dt
             if logoGrad and logoGrad.Parent then
@@ -1917,7 +1960,7 @@ local function createSidebarTab(key, labelText, iconGlyph, order)
     tabButtons[key] = { btn = btn, lbl = lbl, glyph = glyphLbl, grad = grad }
     tabPages[key] = page
 
-    btn.MouseButton1Click:Connect(function()
+    trackConn(btn.MouseButton1Click:Connect(function()
         for k, info in pairs(tabButtons) do
             local isAct = (k == key)
             info.grad.Enabled = isAct
@@ -1927,7 +1970,7 @@ local function createSidebarTab(key, labelText, iconGlyph, order)
             info.glyph.TextColor3 = isAct and C.SUCCESS or C.TEXT
             tabPages[k].Visible = isAct
         end
-    end)
+    end))
 
     return page
 end
@@ -2619,14 +2662,15 @@ do
     rebuildSlotCards()
     updateLiveStatusRows()
 
-    refreshBtn.MouseButton1Click:Connect(function()
+    trackConn(refreshBtn.MouseButton1Click:Connect(function()
         resetAboveSecretSlots()
         updateLiveStatusRows()
         pushShotToast("Live Status", "Next spawn & countdown di-refresh", C.ACCENT_CYAN)
-    end)
+    end))
 
     if RE.SpawnAnnounce and RE.SpawnAnnounce:IsA("RemoteEvent") then
-        announceConn = RE.SpawnAnnounce.OnClientEvent:Connect(function(announcedValue, etaSec)
+        announceConn = trackConn(RE.SpawnAnnounce.OnClientEvent:Connect(function(announcedValue, etaSec)
+            if isShuttingDown then return end
             local rawA = ""
             if type(announcedValue) == "table" then
                 rawA = tostring(announcedValue.Name or announcedValue.Animal or announcedValue.Creature or announcedValue.Pet or "")
@@ -2650,11 +2694,12 @@ do
 
             nextByTier[tKey] = createFreshNextEntry(tKey, now, shownA, rawA, dur)
             updateLiveStatusRows()
-        end)
+        end))
     end
 
     if RE.HerdSpawn and RE.HerdSpawn:IsA("RemoteEvent") then
-        spawnConn = RE.HerdSpawn.OnClientEvent:Connect(function(payload)
+        spawnConn = trackConn(RE.HerdSpawn.OnClientEvent:Connect(function(payload)
+            if isShuttingDown then return end
             local rawN = ""
             local t0Num, etaNum, cdNum = nil, nil, nil
             if type(payload) == "table" then
@@ -2696,21 +2741,36 @@ do
                 completeNextSpawnToLast(tKey, now)
             end
             updateLiveStatusRows()
-        end)
+        end))
     end
 
     task.spawn(function()
-        while gui and gui.Parent do
+        while not isShuttingDown and gui and gui.Parent do
             updateLiveStatusRows()
             task.wait(0.1)
         end
     end)
 end
 
-local fxSwitch = createPillToggleRow(pageMisc, 1, "Visual Peluru (Shot FX)")
+local shootAnimModeBtn = createActionCardButton(pageMisc, 1, "  ⟳ Shoot Anim: No Animation", C.BG_CARD, C.ACCENT_CYAN)
+shootAnimModeBtn.TextXAlignment = Enum.TextXAlignment.Left
+local fxSwitch = createPillToggleRow(pageMisc, 2, "Visual Peluru (Shot FX)")
 fxSwitch.setState(CONFIG.SEND_SHOT_FX)
-local infoCard = createActionCardButton(pageMisc, 2, "Scope Range Saat Ini: " .. getCurrentScopePowerText(), C.BG_CARD, C.TEXT)
+local infoCard = createActionCardButton(pageMisc, 3, "Scope Range Saat Ini: " .. getCurrentScopePowerText(), C.BG_CARD, C.TEXT)
 infoCard.Active = false
+
+local function refreshShootAnimModeDisplay()
+    if isNoAnimationShoot() then
+        CONFIG.SHOOT_ANIM_MODE = "No Animation"
+        shootAnimModeBtn.Text = "  ⟳ Shoot Anim: No Animation"
+        shootAnimModeBtn.TextColor3 = C.ACCENT_CYAN
+    else
+        CONFIG.SHOOT_ANIM_MODE = "Animation"
+        shootAnimModeBtn.Text = "  ⟳ Shoot Anim: Animation"
+        shootAnimModeBtn.TextColor3 = C.SUCCESS
+    end
+end
+refreshShootAnimModeDisplay()
 
 do
     local t = tabButtons["main"]
@@ -2732,7 +2792,7 @@ do
 
     local function forceIconVisible()
         pcall(function()
-            if not gui.Parent then putGui(gui) end
+            if isShuttingDown or not gui.Parent then return end
             gui.Enabled = true
             icon.Parent = gui
             icon.Visible = true
@@ -2766,10 +2826,10 @@ do
 
     setWindowOpen(true)
 
-    minBtn.MouseButton1Click:Connect(function() setWindowOpen(false) end)
-    icon.MouseButton1Click:Connect(function() if not iconMoved then openFromIcon() end end)
+    trackConn(minBtn.MouseButton1Click:Connect(function() setWindowOpen(false) end))
+    trackConn(icon.MouseButton1Click:Connect(function() if not iconMoved then openFromIcon() end end))
     if icon.Activated then
-        icon.Activated:Connect(function() if not iconMoved then openFromIcon() end end)
+        trackConn(icon.Activated:Connect(function() if not iconMoved then openFromIcon() end end))
     end
 
     local function isPointer(i)
@@ -2779,7 +2839,7 @@ do
         return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType.MouseMovement
     end
 
-    icon.InputBegan:Connect(function(i)
+    trackConn(icon.InputBegan:Connect(function(i)
         if isPointer(i) then
             iconDragging = true
             iconMoved = false
@@ -2787,7 +2847,7 @@ do
             iconPos = icon.Position
             iconPressClock = os.clock()
         end
-    end)
+    end))
 
     local function beginWinDrag(i)
         if isPointer(i) and mainFrame then
@@ -2798,14 +2858,14 @@ do
         end
     end
 
-    topBar.InputBegan:Connect(beginWinDrag)
-    topSubLbl.InputBegan:Connect(beginWinDrag)
-    brandArea.InputBegan:Connect(beginWinDrag)
-    brandTitle.InputBegan:Connect(beginWinDrag)
-    brandSub.InputBegan:Connect(beginWinDrag)
+    trackConn(topBar.InputBegan:Connect(beginWinDrag))
+    trackConn(topSubLbl.InputBegan:Connect(beginWinDrag))
+    trackConn(brandArea.InputBegan:Connect(beginWinDrag))
+    trackConn(brandTitle.InputBegan:Connect(beginWinDrag))
+    trackConn(brandSub.InputBegan:Connect(beginWinDrag))
 
-    UserInputService.InputChanged:Connect(function(i)
-        if not isMove(i) then return end
+    trackConn(UserInputService.InputChanged:Connect(function(i)
+        if isShuttingDown or not isMove(i) then return end
         if iconDragging and iconStart and iconPos then
             local d = i.Position - iconStart
             if d.Magnitude >= 6 then iconMoved = true end
@@ -2819,10 +2879,10 @@ do
                 mainFrame.Position = UDim2.new(winPos.X.Scale, winPos.X.Offset + d.X, winPos.Y.Scale, winPos.Y.Offset + d.Y)
             end
         end
-    end)
+    end))
 
-    UserInputService.InputEnded:Connect(function(i)
-        if not isPointer(i) then return end
+    trackConn(UserInputService.InputEnded:Connect(function(i)
+        if isShuttingDown or not isPointer(i) then return end
         if iconDragging then
             local moved = iconMoved
             iconDragging = false
@@ -2838,10 +2898,10 @@ do
             winDrag, winStart, winPos = false, nil, nil
             if winMoved then clampToScreen(mainFrame, WIN_W, WIN_H) end
         end
-    end)
+    end))
 
     task.spawn(function()
-        while gui and gui.Parent do
+        while not isShuttingDown and gui and gui.Parent do
             task.wait(0.35)
             pcall(function()
                 gui.Enabled = true
@@ -2882,8 +2942,8 @@ do
     local frameAccum, frameCounter = 0, 0
     local lastTelemetryTick = os.clock()
 
-    telemetryConn = RunService.RenderStepped:Connect(function(dt)
-        if not gui or not gui.Parent then return end
+    telemetryConn = trackConn(RunService.RenderStepped:Connect(function(dt)
+        if isShuttingDown or not gui or not gui.Parent then return end
         frameAccum += dt
         frameCounter += 1
 
@@ -2926,7 +2986,7 @@ do
                 bar.BackgroundColor3 = C.SUCCESS
             end
         end
-    end)
+    end))
 end
 
 local function updateHeaderStatus(statusTxt, color)
@@ -2940,6 +3000,7 @@ end
 --  AUTO SELL PER SIKLUS (AUTO SELL ALL & AUTO SELL BY RARITY)
 -- ======================================================
 local function runAutoSellCycle()
+    if sellCycleBusy or isShuttingDown then return end
     if autoSellMode == "Rarity" and getSellRarityCount() == 0 then
         return
     end
@@ -2952,40 +3013,45 @@ local function runAutoSellCycle()
         return
     end
 
-    if autoSellMode == "All" then
-        local sellableCount = 0
+    sellCycleBusy = true
+    local okRun, errRun = pcall(function()
+        if autoSellMode == "All" then
+            local sellableCount = 0
+            for _, pet in ipairs(petsList) do
+                if type(pet) == "table" and pet.Id ~= nil and pet.Animal ~= nil then
+                    if not isSellPetEquipped(pet) and not isSellPetLimited(pet) then
+                        sellableCount += 1
+                    end
+                end
+            end
+            if sellableCount > 0 then
+                pcall(function() RE.EggAction:FireServer("SellAll") end)
+                pushShotToast("Auto Sell All", "Siklus SellAll terkirim (" .. tostring(sellableCount) .. " pet)", C.SUCCESS)
+            end
+            return
+        end
+
+        local soldCount = 0
         for _, pet in ipairs(petsList) do
+            if not autoSellRunning or isShuttingDown then break end
             if type(pet) == "table" and pet.Id ~= nil and pet.Animal ~= nil then
                 if not isSellPetEquipped(pet) and not isSellPetLimited(pet) then
-                    sellableCount += 1
+                    local tierKey = resolvePetRarity(pet)
+                    if tierKey and sellRarities[tierKey] then
+                        pcall(function() RE.EggAction:FireServer("Sell", pet.Id) end)
+                        soldCount += 1
+                        task.wait(0.2)
+                    end
                 end
             end
         end
-        if sellableCount > 0 then
-            pcall(function() RE.EggAction:FireServer("SellAll") end)
-            pushShotToast("Auto Sell All", "Siklus SellAll terkirim (" .. tostring(sellableCount) .. " pet)", C.SUCCESS)
-        end
-        return
-    end
 
-    local soldCount = 0
-    for _, pet in ipairs(petsList) do
-        if not autoSellRunning then break end
-        if type(pet) == "table" and pet.Id ~= nil and pet.Animal ~= nil then
-            if not isSellPetEquipped(pet) and not isSellPetLimited(pet) then
-                local tierKey = resolvePetRarity(pet)
-                if tierKey and sellRarities[tierKey] then
-                    pcall(function() RE.EggAction:FireServer("Sell", pet.Id) end)
-                    soldCount += 1
-                    task.wait(0.2)
-                end
-            end
+        if soldCount > 0 then
+            pushShotToast("Auto Sell Rarity", "Terjual " .. tostring(soldCount) .. " pet (1 siklus)", C.SUCCESS)
         end
-    end
-
-    if soldCount > 0 then
-        pushShotToast("Auto Sell Rarity", "Terjual " .. tostring(soldCount) .. " pet (1 siklus)", C.SUCCESS)
-    end
+    end)
+    sellCycleBusy = false
+    if not okRun then warn("[RAMHub] AutoSell error:", errRun) end
 end
 
 local function refreshSellControlsDisplay()
@@ -3285,13 +3351,24 @@ renderAnimalList = function()
     end
 end
 
-local unlockedAttrConn = lp:GetAttributeChangedSignal("UnlockedAnimals"):Connect(function()
+local unlockedAttrConn = trackConn(lp:GetAttributeChangedSignal(INDEX_ATTR_NAME):Connect(function()
+    if isShuttingDown then return end
     refreshIndexedAnimalsCache()
     if gui and gui.Parent then
         pcall(renderAnimalList)
         pcall(refreshStageTrackerDisplay)
     end
-end)
+end))
+if INDEX_ATTR_NAME ~= "UnlockedAnimals" then
+    trackConn(lp:GetAttributeChangedSignal("UnlockedAnimals"):Connect(function()
+        if isShuttingDown then return end
+        refreshIndexedAnimalsCache()
+        if gui and gui.Parent then
+            pcall(renderAnimalList)
+            pcall(refreshStageTrackerDisplay)
+        end
+    end))
+end
 
 local function stopAutoPowerNow()
     autoPowerRunning = false
@@ -3305,12 +3382,12 @@ end
 
 local function runAutoPowerLoop(sessionId)
     task.spawn(function()
-        if not autoPowerRunning or sessionId ~= autoPowerSessionId then return end
+        if isShuttingDown or not autoPowerRunning or sessionId ~= autoPowerSessionId then return end
         teleportToPowerStation(true, sessionId)
 
-        while autoPowerRunning and sessionId == autoPowerSessionId do
+        while not isShuttingDown and autoPowerRunning and sessionId == autoPowerSessionId do
             teleportToPowerStation(false, sessionId)
-            if not autoPowerRunning or sessionId ~= autoPowerSessionId then break end
+            if isShuttingDown or not autoPowerRunning or sessionId ~= autoPowerSessionId then break end
 
             triggerPowerX2Click(sessionId)
             if not shootRunning and not autoFullIndexRunning and autoPowerRunning and sessionId == autoPowerSessionId then
@@ -3323,7 +3400,7 @@ local function runAutoPowerLoop(sessionId)
 end
 
 task.spawn(function()
-    while gui and gui.Parent do
+    while not isShuttingDown and gui and gui.Parent do
         if autoBuyGunEnabled then runAutoBuyBestGun() end
         if autoEquipGunEnabled then runAutoEquipBestGun() end
         task.wait(CONFIG.GUN_CHECK_INTERVAL)
@@ -3331,14 +3408,14 @@ task.spawn(function()
 end)
 
 task.spawn(function()
-    while gui and gui.Parent do
+    while not isShuttingDown and gui and gui.Parent do
         if autoUpgradeTikiEnabled then runAutoUpgradeTiki() end
         task.wait(CONFIG.TIKI_CHECK_INTERVAL)
     end
 end)
 
 task.spawn(function()
-    while gui and gui.Parent do
+    while not isShuttingDown and gui and gui.Parent do
         if autoSellRunning then runAutoSellCycle() end
         task.wait(CONFIG.SELL_CHECK_INTERVAL)
     end
@@ -3428,10 +3505,10 @@ local function pickBestUnlockedTarget()
     return nil, lockedFound
 end
 
-local function runAutoFullIndexLoop()
+local function runAutoFullIndexLoop(sessionId)
     task.spawn(function()
         local lastUiRefresh = 0
-        while autoFullIndexRunning do
+        while not isShuttingDown and autoFullIndexRunning and sessionId == fullIndexSessionId do
             refreshIndexedAnimalsCache()
 
             if os.clock() - lastUiRefresh >= 1.0 then
@@ -3449,10 +3526,10 @@ local function runAutoFullIndexLoop()
             if target then
                 currentLockedTarget = target
 
-                if autoFullIndexRunning and target.instance and target.instance.Parent then
+                if autoFullIndexRunning and sessionId == fullIndexSessionId and target.instance and target.instance.Parent then
                     local livePos = getTargetAimPosition(target.instance)
                     if isStageUnlocked(target.stage, livePos) and not isAnimalAlreadyIndexed(target.rawName, target.name) then
-                        if RE.HerdShoot then
+                        if RE.HerdShoot and RE.HerdShoot:IsA("RemoteEvent") then
                             shotTargetIds[target.herdId] = {
                                 rawName = target.rawName,
                                 name = target.name,
@@ -3465,9 +3542,7 @@ local function runAutoFullIndexLoop()
                             pcall(function() RE.HerdShoot:FireServer(target.herdId, true) end)
                             totalShots += 1
                         end
-                        if CONFIG.SEND_SHOT_FX and RE.ShotFx and livePos then
-                            pcall(function() RE.ShotFx:FireServer(livePos) end)
-                        end
+                        emitShotFxIfNeeded(livePos)
                         updateHeaderStatus(string.format("FullIndex [Stg %d:%s] %s", currentIndexStageNum, currentIndexStageName, target.name), C.SUCCESS)
                         scanLiveHerdView()
                     end
@@ -3483,16 +3558,18 @@ local function runAutoFullIndexLoop()
                 task.wait(0.45)
             end
         end
-        currentLockedTarget = nil
-        currentIndexStageStatus = "Idle"
-        refreshStageTrackerDisplay()
+        if sessionId == fullIndexSessionId then
+            currentLockedTarget = nil
+            currentIndexStageStatus = "Idle"
+            refreshStageTrackerDisplay()
+        end
     end)
 end
 
-local function runAutoShootLoop()
+local function runAutoShootLoop(sessionId)
     task.spawn(function()
         local lastUiRefresh = 0
-        while shootRunning do
+        while not isShuttingDown and shootRunning and sessionId == shootSessionId do
             if os.clock() - lastUiRefresh >= 1.2 then
                 lastUiRefresh = os.clock()
                 renderRarityChips()
@@ -3505,10 +3582,10 @@ local function runAutoShootLoop()
             if target then
                 currentLockedTarget = target
 
-                if shootRunning and target.instance and target.instance.Parent then
+                if shootRunning and sessionId == shootSessionId and target.instance and target.instance.Parent then
                     local livePos = getTargetAimPosition(target.instance)
                     if isStageUnlocked(target.stage, livePos) then
-                        if RE.HerdShoot then
+                        if RE.HerdShoot and RE.HerdShoot:IsA("RemoteEvent") then
                             shotTargetIds[target.herdId] = {
                                 rawName = target.rawName,
                                 name = target.name,
@@ -3521,9 +3598,7 @@ local function runAutoShootLoop()
                             pcall(function() RE.HerdShoot:FireServer(target.herdId, true) end)
                             totalShots += 1
                         end
-                        if CONFIG.SEND_SHOT_FX and RE.ShotFx and livePos then
-                            pcall(function() RE.ShotFx:FireServer(livePos) end)
-                        end
+                        emitShotFxIfNeeded(livePos)
                         updateHeaderStatus(string.format("Shot [%s] %s", target.tier, target.name), C.SUCCESS)
                         scanLiveHerdView()
                     end
@@ -3539,16 +3614,20 @@ local function runAutoShootLoop()
                 task.wait(0.45)
             end
         end
-        currentLockedTarget = nil
+        if sessionId == shootSessionId then
+            currentLockedTarget = nil
+        end
     end)
 end
 
-startShootSwitch.button.MouseButton1Click:Connect(function()
+trackConn(startShootSwitch.button.MouseButton1Click:Connect(function()
     shootRunning = not shootRunning
+    shootSessionId += 1
     startShootSwitch.setState(shootRunning)
     if shootRunning then
         if autoFullIndexRunning then
             autoFullIndexRunning = false
+            fullIndexSessionId += 1
             autoFullIndexSwitch.setState(false)
             currentIndexStageStatus = "Idle"
             refreshStageTrackerDisplay()
@@ -3559,7 +3638,7 @@ startShootSwitch.button.MouseButton1Click:Connect(function()
         renderRarityChips()
         renderAnimalList()
         updateHeaderStatus("Running", C.SUCCESS)
-        runAutoShootLoop()
+        runAutoShootLoop(shootSessionId)
     else
         currentLockedTarget = nil
         totalKills = 0
@@ -3567,20 +3646,23 @@ startShootSwitch.button.MouseButton1Click:Connect(function()
         shotTargetIds = {}
         updateHeaderStatus("Stopped", C.TEXT)
     end
-end)
+end))
 
-autoFullIndexSwitch.button.MouseButton1Click:Connect(function()
+trackConn(autoFullIndexSwitch.button.MouseButton1Click:Connect(function()
     autoFullIndexRunning = not autoFullIndexRunning
+    fullIndexSessionId += 1
     autoFullIndexSwitch.setState(autoFullIndexRunning)
     if autoFullIndexRunning then
         if shootRunning then
             shootRunning = false
+            shootSessionId += 1
             startShootSwitch.setState(false)
         end
         currentIndexStageNum = 1
         currentIndexStageName = OrderedStages[1] or "Farm"
         currentIndexStageStatus = "Memulai dari Stage 1"
         lastAppliedStageAimKey = ""
+        lastAppliedRatio = -1
         applyAimForStage(currentIndexStageNum, currentIndexStageName, true)
         refreshIndexedAnimalsCache()
         shotTargetIds = {}
@@ -3588,7 +3670,7 @@ autoFullIndexSwitch.button.MouseButton1Click:Connect(function()
         refreshStageTrackerDisplay()
         updateHeaderStatus(string.format("Auto Full Index (Stage 1: %s)", currentIndexStageName), C.SUCCESS)
         pushShotToast("Auto Full Index", "Bertahap Stage 1 -> Selesai & Aim Auto", C.SUCCESS)
-        runAutoFullIndexLoop()
+        runAutoFullIndexLoop(fullIndexSessionId)
     else
         currentLockedTarget = nil
         shotTargetIds = {}
@@ -3596,34 +3678,34 @@ autoFullIndexSwitch.button.MouseButton1Click:Connect(function()
         refreshStageTrackerDisplay()
         updateHeaderStatus("Auto Full Index OFF", C.TEXT)
     end
-end)
+end))
 
-autoStageAimSwitch.button.MouseButton1Click:Connect(function()
+trackConn(autoStageAimSwitch.button.MouseButton1Click:Connect(function()
     CONFIG.AUTO_STAGE_AIM = not CONFIG.AUTO_STAGE_AIM
     autoStageAimSwitch.setState(CONFIG.AUTO_STAGE_AIM)
     if CONFIG.AUTO_STAGE_AIM then
         applyAimForStage(currentIndexStageNum, currentIndexStageName, true)
     end
     refreshStageTrackerDisplay()
-end)
+end))
 
-rarityDropBtn.MouseButton1Click:Connect(function()
+trackConn(rarityDropBtn.MouseButton1Click:Connect(function()
     rarityPanel.Visible = not rarityPanel.Visible
     renderRarityChips()
-end)
+end))
 
-sellModeBtn.MouseButton1Click:Connect(function()
+trackConn(sellModeBtn.MouseButton1Click:Connect(function()
     autoSellMode = (autoSellMode == "Rarity") and "All" or "Rarity"
     refreshSellControlsDisplay()
     renderSellRarityChips()
-end)
+end))
 
-sellRarityDropBtn.MouseButton1Click:Connect(function()
+trackConn(sellRarityDropBtn.MouseButton1Click:Connect(function()
     sellRarityPanel.Visible = not sellRarityPanel.Visible
     renderSellRarityChips()
-end)
+end))
 
-autoPowerSwitch.button.MouseButton1Click:Connect(function()
+trackConn(autoPowerSwitch.button.MouseButton1Click:Connect(function()
     local now = os.clock()
     if (now - lastPowerToggleClock) < 0.25 then return end
     lastPowerToggleClock = now
@@ -3637,27 +3719,27 @@ autoPowerSwitch.button.MouseButton1Click:Connect(function()
         updateHeaderStatus("Auto Power ON", C.SUCCESS)
         runAutoPowerLoop(autoPowerSessionId)
     end
-end)
+end))
 
-autoBuyGunSwitch.button.MouseButton1Click:Connect(function()
+trackConn(autoBuyGunSwitch.button.MouseButton1Click:Connect(function()
     autoBuyGunEnabled = not autoBuyGunEnabled
     autoBuyGunSwitch.setState(autoBuyGunEnabled)
     if autoBuyGunEnabled then runAutoBuyBestGun() end
-end)
+end))
 
-autoEquipGunSwitch.button.MouseButton1Click:Connect(function()
+trackConn(autoEquipGunSwitch.button.MouseButton1Click:Connect(function()
     autoEquipGunEnabled = not autoEquipGunEnabled
     autoEquipGunSwitch.setState(autoEquipGunEnabled)
     if autoEquipGunEnabled then runAutoEquipBestGun() end
-end)
+end))
 
-autoTikiSwitch.button.MouseButton1Click:Connect(function()
+trackConn(autoTikiSwitch.button.MouseButton1Click:Connect(function()
     autoUpgradeTikiEnabled = not autoUpgradeTikiEnabled
     autoTikiSwitch.setState(autoUpgradeTikiEnabled)
     if autoUpgradeTikiEnabled then runAutoUpgradeTiki() end
-end)
+end))
 
-autoSellSwitch.button.MouseButton1Click:Connect(function()
+trackConn(autoSellSwitch.button.MouseButton1Click:Connect(function()
     if not autoSellRunning and autoSellMode == "Rarity" and getSellRarityCount() == 0 then
         sellRarityPanel.Visible = true
         renderSellRarityChips()
@@ -3667,20 +3749,26 @@ autoSellSwitch.button.MouseButton1Click:Connect(function()
     autoSellRunning = not autoSellRunning
     autoSellSwitch.setState(autoSellRunning)
     if autoSellRunning then runAutoSellCycle() end
-end)
+end))
 
-fxSwitch.button.MouseButton1Click:Connect(function()
+trackConn(shootAnimModeBtn.MouseButton1Click:Connect(function()
+    CONFIG.SHOOT_ANIM_MODE = isNoAnimationShoot() and "Animation" or "No Animation"
+    refreshShootAnimModeDisplay()
+    pushShotToast("Shoot Anim Mode", "Mode aktif: " .. CONFIG.SHOOT_ANIM_MODE, C.ACCENT_CYAN)
+end))
+
+trackConn(fxSwitch.button.MouseButton1Click:Connect(function()
     CONFIG.SEND_SHOT_FX = not CONFIG.SEND_SHOT_FX
     fxSwitch.setState(CONFIG.SEND_SHOT_FX)
-end)
+end))
 
-searchInput:GetPropertyChangedSignal("Text"):Connect(renderAnimalList)
-clearSelBtn.MouseButton1Click:Connect(function()
+trackConn(searchInput:GetPropertyChangedSignal("Text"):Connect(renderAnimalList))
+trackConn(clearSelBtn.MouseButton1Click:Connect(function()
     selectedSpecies = {}
     selectedTiers = {}
     renderRarityChips()
     renderAnimalList()
-end)
+end))
 
 for _, fn in ipairs({ refreshSellControlsDisplay, renderRarityChips, renderSellRarityChips, renderAnimalList, refreshStageTrackerDisplay }) do
     local ok, err = pcall(fn)
@@ -3690,8 +3778,11 @@ end
 for _, tbl in ipairs({ gEnv, _G }) do
     if type(tbl) == "table" then
         tbl.ShootForPetsShutdown = function()
+            isShuttingDown = true
             shootRunning = false
+            shootSessionId += 1
             autoFullIndexRunning = false
+            fullIndexSessionId += 1
             autoPowerRunning = false
             autoPowerSessionId += 1
             autoBuyGunEnabled = false
@@ -3699,6 +3790,10 @@ for _, tbl in ipairs({ gEnv, _G }) do
             autoUpgradeTikiEnabled = false
             autoSellRunning = false
             currentLockedTarget = nil
+            for _, c in ipairs(connections) do
+                pcall(function() c:Disconnect() end)
+            end
+            table.clear(connections)
             if telemetryConn then pcall(function() telemetryConn:Disconnect() end) end
             if spawnConn then pcall(function() spawnConn:Disconnect() end) end
             if announceConn then pcall(function() announceConn:Disconnect() end) end
